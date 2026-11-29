@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Stopping the `agy` hub on Linux and macOS**: the `pkill` command Switchyard uses to stop the hub before a switch, before opening the sign-in window, and when that window closes never ran. Its pattern used syntax `pkill` rejects, so only the hub listed in `hub_*.json` was stopped and any other hub kept the previous account's session. The pattern now only matches programs named `agy` started with `--hub` or `hub`. Antigravity's own windows and the `agy` CLI are never matched.
+- **Stopping the `agy` hub inside WSL**: the cleanup command run in a WSL distro matched its own shell, so `pkill` killed that shell and the cached `hub_*.json` and `user_status.json` files were not removed.
+
 ## [0.6.0] - 2026-11-29
 
 Status bar quota display and keyboard shortcuts. Switching, sign-in and quota reading work as in 0.5.0.
