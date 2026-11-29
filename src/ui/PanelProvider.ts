@@ -297,7 +297,6 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       addAccountGuide,
       suggestion,
       trends: Object.keys(trends).length > 0 ? trends : undefined,
-      pacing,
       quotaError,
       captureSession: captureSession ? {
         state: captureSession.state,

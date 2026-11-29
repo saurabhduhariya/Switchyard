@@ -197,7 +197,7 @@
             "Show a compact Unicode block meter of active quota buckets.",
             "Show active remaining quota along with real-time hourly burn rate."
           ],
-          "description": "Controls what quota telemetry is displayed in the Switchyard status bar quota item."
+          "description": "Controls what the quota item in the status bar shows."
         },
         "switchyard.executablePath": {
           "type": "string",

@@ -543,7 +543,7 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect(switchSpy).toHaveBeenCalledWith(a2.id);
     });
 
-    it('tracks live drops through BurnRateAnalyzer and exposes pacing in webview state', async () => {
+    it('tracks live drops through BurnRateAnalyzer for the status bar only, not the panel', async () => {
       const a1 = await store.upsertFromSnapshot(
         {
           values: {
@@ -603,9 +603,21 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       postedMessages.length = 0;
       await panelProvider.push();
       const stateMsg = [...postedMessages].reverse().find((m) => m.type === 'state') as any;
-      expect(stateMsg?.pacing).toBeDefined();
-      expect(stateMsg.pacing.bucket).toBe('gemini.fiveHour');
-      expect(stateMsg.pacing.burnRatePerHour).toBe(30);
+      expect(stateMsg).toBeDefined();
+      // The panel no longer shows a pace strip, so pacing is not sent to the webview.
+      expect(stateMsg).not.toHaveProperty('pacing');
+
+      // The status bar tooltip still carries the pace (used by the burn-rate mode and the hover).
+      const { pacing } = analyzer.analyze(
+        [{ ...(await store.get(a1.id))!, pinned: false }],
+        a1.id,
+        {},
+        now
+      );
+      expect(pacing?.bucket).toBe('gemini.fiveHour');
+      expect(pacing?.burnRatePerHour).toBe(30);
+      const quotaItem = (statusBar as any).quotaItem;
+      expect(quotaItem.tooltip.value).toContain('-30%/h');
     });
   });
 

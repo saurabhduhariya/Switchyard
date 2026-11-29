@@ -106,19 +106,8 @@ const PACING_LABELS: Record<string, string> = {
   'claudeGpt.weekly': 'Claude + GPT weekly',
 };
 
-const PACING_SHORT_LABELS: Record<string, string> = {
-  'gemini.fiveHour': 'Gem 5h',
-  'claudeGpt.fiveHour': 'Cld 5h',
-  'gemini.weekly': 'Gem Wk',
-  'claudeGpt.weekly': 'Cld Wk',
-};
-
 export function formatPacingBucketLabel(bucket: string): string {
   return PACING_LABELS[bucket] ?? bucket;
-}
-
-export function formatPacingBucketShort(bucket: string): string {
-  return PACING_SHORT_LABELS[bucket] ?? bucket;
 }
 
 /** Formats a cooldown/throttle delay in seconds cleanly as "~35s" or "~2m". */

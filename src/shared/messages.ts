@@ -160,8 +160,6 @@ export type ToWebview =
       suggestion?: SwitchSuggestion;
       /** Recent usage per account id, for the sparklines. */
       trends?: Record<string, QuotaTrend>;
-      /** Active burn-rate pacing advisory for the signed-in account. */
-      pacing?: PacingAdvisory;
       /** Set when the signed-in account's quota could not be read. */
       quotaError?: QuotaErrorState;
       unsupported?: {

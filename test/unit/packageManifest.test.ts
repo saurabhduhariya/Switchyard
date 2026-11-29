@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { TRUSTED_STATUS_BAR_COMMANDS } from '../../src/shared/statusBarModel';
+import type { StatusBarMode } from '../../src/shared/messages';
+
+interface Manifest {
+  contributes: {
+    commands: Array<{ command: string; title: string }>;
+    keybindings?: Array<{ command: string; key: string; mac?: string }>;
+    views: Record<string, Array<{ id: string }>>;
+    configuration: {
+      properties: Record<
+        string,
+        {
+          default?: unknown;
+          enum?: string[];
+          enumDescriptions?: string[];
+          description?: string;
+          markdownDescription?: string;
+        }
+      >;
+    };
+  };
+}
+
+const root = path.resolve(__dirname, '../..');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as Manifest;
+const extensionSource = fs.readFileSync(path.join(root, 'src/extension.ts'), 'utf8');
+const contributed = manifest.contributes.commands.map((c) => c.command);
+const registered = [...extensionSource.matchAll(/registerCommand\(\s*'([^']+)'/g)].map((m) => m[1]);
+
+/** Every view contributes a built-in "<viewId>.focus" command. */
+const viewFocusCommands = Object.values(manifest.contributes.views)
+  .flat()
+  .map((v) => `${v.id}.focus`);
+
+// Keep in sync with StatusBarMode in src/shared/messages.ts.
+const STATUS_BAR_MODES: readonly StatusBarMode[] = ['minimal', 'quota', 'compactGraph', 'burnRate'];
+
+describe('package.json contributions', () => {
+  it('registers every contributed command and contributes every registered one', () => {
+    expect([...registered].sort()).toEqual([...contributed].sort());
+  });
+
+  it('has no duplicate command ids', () => {
+    expect(new Set(contributed).size).toBe(contributed.length);
+  });
+
+  it('gives every command a "Switchyard: " title', () => {
+    for (const c of manifest.contributes.commands) {
+      expect(c.title, c.command).toMatch(/^Switchyard: \S/);
+    }
+  });
+
+  it('binds keys only to contributed commands, without duplicate keys', () => {
+    const bindings = manifest.contributes.keybindings ?? [];
+    expect(bindings.map((b) => b.command).sort()).toEqual(
+      ['switchyard.cycleNextAccount', 'switchyard.switchAccount'].sort()
+    );
+    for (const b of bindings) {
+      expect(contributed, b.command).toContain(b.command);
+    }
+    const keys = bindings.map((b) => b.key);
+    const macKeys = bindings.map((b) => b.mac ?? b.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(new Set(macKeys).size).toBe(macKeys.length);
+  });
+
+  it('only trusts status bar tooltip commands that exist', () => {
+    for (const cmd of TRUSTED_STATUS_BAR_COMMANDS) {
+      expect([...contributed, ...viewFocusCommands], cmd).toContain(cmd);
+    }
+  });
+});
+
+describe('switchyard.statusBarMode setting', () => {
+  const prop = manifest.contributes.configuration.properties['switchyard.statusBarMode'];
+
+  it('lists exactly the modes the status bar supports, each with a description', () => {
+    expect(prop).toBeDefined();
+    expect([...(prop!.enum ?? [])].sort()).toEqual([...STATUS_BAR_MODES].sort());
+    expect(prop!.enumDescriptions).toHaveLength(STATUS_BAR_MODES.length);
+    expect(prop!.default).toBe('quota');
+  });
+
+  it('describes the setting in plain words', () => {
+    expect(prop!.description).toBe('Controls what the quota item in the status bar shows.');
+  });
+
+  it('is cycled through every mode by switchyard.cycleStatusBarMode', () => {
+    const match = extensionSource.match(/const modes: StatusBarMode\[\] = \[([^\]]+)\]/);
+    expect(match, 'mode list in cycleStatusBarMode').not.toBeNull();
+    const cycled = [...match![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect([...cycled].sort()).toEqual([...STATUS_BAR_MODES].sort());
+    expect(cycled[0]).toBe(prop!.default);
+  });
+});
+
+describe('setting descriptions', () => {
+  // Words that make UI text read as generated filler. Inline code (`--disable-telemetry`) is allowed.
+  const BANNED = /\b(telemetry|leverage|seamless(ly)?|robust|command center|fleet)\b/i;
+
+  it('avoid filler words outside inline code', () => {
+    for (const [key, prop] of Object.entries(manifest.contributes.configuration.properties)) {
+      const texts = [prop.description, prop.markdownDescription, ...(prop.enumDescriptions ?? [])];
+      for (const text of texts) {
+        if (!text) continue;
+        expect(text.replace(/`[^`]*`/g, ''), key).not.toMatch(BANNED);
+      }
+    }
+  });
+});

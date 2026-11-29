@@ -8,7 +8,6 @@ import {
   formatResetShort,
   formatTteShort,
   formatPacingBucketLabel,
-  formatPacingBucketShort,
   compactTierBadge,
 } from '../../src/shared/formatQuota';
 
@@ -76,8 +75,6 @@ describe('formatQuota', () => {
       expect(formatTteShort(120, false)).toBe('~2h');
       expect(formatPacingBucketLabel('gemini.fiveHour')).toBe('Gemini 5h');
       expect(formatPacingBucketLabel('claudeGpt.weekly')).toBe('Claude + GPT weekly');
-      expect(formatPacingBucketShort('gemini.fiveHour')).toBe('Gem 5h');
-      expect(formatPacingBucketShort('claudeGpt.weekly')).toBe('Cld Wk');
       expect(formatDelayShort(undefined)).toBeUndefined();
       expect(formatDelayShort(35)).toBe('~35s');
       expect(formatDelayShort(75)).toBe('~1m');
