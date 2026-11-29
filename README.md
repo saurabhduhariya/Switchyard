@@ -7,6 +7,8 @@ Switchyard is a sidebar extension for Google Antigravity IDE that lets you manag
 - **Non-Disruptive Account Addition**: Add new Google accounts without closing your main IDE window using the side-window capture flow.
 - **One-Click Switching**: Switch between saved Google accounts without repeating the browser sign-in process.
 - **Model Usage & Quotas**: View live remaining quota percentages (weekly and 5-hour limits, or weekly only on the Starter tier) and reset countdowns for Gemini, Claude, and GPT models.
+- **Status Bar Quota**: The signed-in account's remaining quota sits next to its name in the status bar, in one of four styles. Hover it for weekly and 5-hour details, reset times and links to switch accounts.
+- **Keyboard Shortcuts**: `Ctrl+Alt+S` (`Cmd+Alt+S` on macOS) switches to the saved account with the most quota left; `Ctrl+Alt+A` (`Cmd+Alt+A`) opens the account picker.
 - **Dual Switching Modes**:
   - **Token Swap (Default)**: Switches accounts in the current window via an atomic session swap and restart.
   - **Isolated Profiles**: Launches separate Antigravity windows side-by-side using isolated user data directories.
@@ -25,7 +27,23 @@ Click **Add Another Account**. A separate Antigravity window opens on the sign-i
 The older flow (sign out and restart the IDE) is still available in the in-panel settings drawer or via the `switchyard.addAccountMethod` setting.
 
 ### 3. Switch Accounts
-Click **Switch** on any inactive account card to switch into that session.
+Click **Switch** on any inactive account card to switch into that session. You can also press `Ctrl+Alt+A` (`Cmd+Alt+A`) to pick an account, or `Ctrl+Alt+S` (`Cmd+Alt+S`) to go straight to the saved account ranked best by quota (pinned accounts with quota left come first).
+
+## Status Bar
+
+Switchyard shows two items on the left of the status bar: the signed-in account, and its remaining quota. Choose the quota style in the panel's Settings under **Status bar**, with the `switchyard.statusBarMode` setting, or with **Switchyard: Cycle Status Bar Mode**:
+
+| Mode | Example |
+|---|---|
+| `quota` (default) | `Gem 42% · Cld 80%` |
+| `compactGraph` | `Gem [███░░░] 42% · Cld [█████░] 80%` |
+| `burnRate` | `Gem 42% (-18%/h · ~2.3h left) · Cld 80%` |
+| `minimal` | `Pro` (plan only) |
+
+- Each group shows its lower bucket (weekly or 5-hour). A `~` means the value is estimated because the reset time has passed.
+- The quota item turns amber at 15% or less and red at 0%. Click it to open the panel.
+- The burn rate is the drop over the last 30 minutes and fades out when you stop using the model. It is an estimate from Switchyard's own readings, not a number from Google.
+- Hover either item for a table of weekly and 5-hour quota with reset times, links to switch to other accounts, and Refresh, Open Panel and Settings links.
 
 ## Switching Modes
 
@@ -81,6 +99,7 @@ This extension contributes the following settings (`switchyard.*`):
 | `switchyard.captureWindowArgs` | `["--skip-welcome", ...]` | Extra flags for the sign-in window. Allowed: `--skip-welcome`, `--skip-release-notes`, `--skip-add-to-recently-opened`, `--disable-telemetry`, `--disable-workspace-trust`. Machine scope. |
 | `switchyard.captureWindowDisabledExtensions` | `[]` | Extension IDs to disable inside the sign-in window only (Switchyard itself cannot be disabled there). Machine scope. |
 | `switchyard.confirmBeforeSwitch` | `true` | Ask for confirmation before restarting the IDE during a switch. |
+| `switchyard.statusBarMode` | `quota` | What the status bar quota item shows: `quota`, `compactGraph`, `burnRate` or `minimal` (see [Status Bar](#status-bar)). |
 | `switchyard.maskEmails` | `false` | Hide email addresses in the panel, status bar and account picker; accounts are shown by their label (or "Unlabelled account"). |
 | `switchyard.backupRetention` | `5` | Number of database backups to keep. |
 | `switchyard.executablePath` | `""` | Custom path to the Antigravity executable binary (detected automatically if blank). |
@@ -89,13 +108,16 @@ This extension contributes the following settings (`switchyard.*`):
 
 The following commands are available from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`):
 
-- `Switchyard: Switch Account…` — Show account switcher quick pick.
-- `Switchyard: Add Account` — Save the active account.
-- `Switchyard: Add New Account` — Start add account flow (opens side window by default).
-- `Switchyard: Refresh` — Refresh active account and model quotas.
-- `Switchyard: Restore Last Backup` — Restore session database from a backup.
-- `Switchyard: Open Backups Folder` — Open backups folder in file manager.
-- `Switchyard: Settings` — Open Switchyard settings.
+- `Switchyard: Switch Account…` (`Ctrl+Alt+A` / `Cmd+Alt+A`): show the account picker.
+- `Switchyard: Cycle to Next Best Account` (`Ctrl+Alt+S` / `Cmd+Alt+S`): switch to the saved account ranked best by quota.
+- `Switchyard: Cycle Status Bar Mode`: step through the four status bar styles.
+- `Switchyard: Add Account`: save the active account.
+- `Switchyard: Add New Account`: start the add-account flow (opens a side window by default).
+- `Switchyard: Import Account from Database / Backup`: save an account from a `state.vscdb` file or a backup.
+- `Switchyard: Refresh`: refresh the active account and its quota.
+- `Switchyard: Restore Last Backup`: restore the session database from a backup.
+- `Switchyard: Open Backups Folder`: open the backups folder in your file manager.
+- `Switchyard: Settings`: open Switchyard settings.
 
 ## Security & Privacy
 

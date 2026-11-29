@@ -16,7 +16,22 @@ vi.mock('vscode', () => {
         dispose: vi.fn(),
         text: '',
         tooltip: '',
+        name: '',
+        command: '',
+        backgroundColor: undefined,
       })),
+    },
+    MarkdownString: class MarkdownString {
+      public value: string;
+      public supportThemeIcons: boolean;
+      public isTrusted?: boolean | { enabledCommands: string[] };
+      constructor(value = '', supportThemeIcons = false) {
+        this.value = value;
+        this.supportThemeIcons = supportThemeIcons;
+      }
+    },
+    ThemeColor: class ThemeColor {
+      constructor(public readonly id: string) {}
     },
     workspace: {
       getConfiguration: vi.fn(() => ({
@@ -470,6 +485,139 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       await panelProvider.handleAddNewAccount();
       expect(capture.startCapture).not.toHaveBeenCalled();
       expect(engine.signOutAndRestart).toHaveBeenCalledOnce();
+    });
+
+    it('pushes statusBarMode in state and cycles to the best saved account on handleCycleNextAccount', async () => {
+      vi.mocked(vscode.workspace.getConfiguration).mockImplementation(
+        () =>
+          ({
+            get: vi.fn((_key: string, defaultVal: any) => defaultVal),
+            update: vi.fn(),
+          }) as any
+      );
+      const a1 = await store.upsertFromSnapshot(
+        {
+          values: {
+            'antigravityUnifiedStateSync.oauthToken': 'dG9rLTE=',
+            'agy.userStatusJson': JSON.stringify({ email: 'one@example.com' }),
+          },
+          capturedAt: 1,
+        },
+        'One'
+      );
+      const a2 = await store.upsertFromSnapshot(
+        {
+          values: {
+            'antigravityUnifiedStateSync.oauthToken': 'dG9rLTI=',
+            'agy.userStatusJson': JSON.stringify({ email: 'two@example.com' }),
+          },
+          capturedAt: 1,
+        },
+        'Two'
+      );
+      await store.updateQuota(a1.id, {
+        tierName: 'Google AI Pro Quota',
+        updatedAt: Date.now(),
+        source: 'live',
+        gemini: { name: 'Gemini', weekly: { remainingPercent: 5 } },
+        claudeGpt: { name: 'Claude + GPT', weekly: { remainingPercent: 5 } },
+      });
+      await store.updateQuota(a2.id, {
+        tierName: 'Google AI Pro Quota',
+        updatedAt: Date.now(),
+        source: 'cache',
+        gemini: { name: 'Gemini', weekly: { remainingPercent: 95 } },
+        claudeGpt: { name: 'Claude + GPT', weekly: { remainingPercent: 90 } },
+      });
+      await store.setActive(a1.id);
+
+      const switchSpy = vi.fn(async () => ({ ok: true, mode: 'tokenSwap' as const }));
+      panelProvider.setSwitchEngine({ mode: 'tokenSwap', switchTo: switchSpy } as any);
+
+      postedMessages.length = 0;
+      await panelProvider.push();
+      const stateMsg = postedMessages.find((m) => m.type === 'state');
+      expect(stateMsg && stateMsg.type === 'state' && stateMsg.statusBarMode).toBe('quota');
+
+      await panelProvider.handleCycleNextAccount();
+      expect(switchSpy).toHaveBeenCalledWith(a2.id);
+    });
+
+    it('tracks live drops through BurnRateAnalyzer for the status bar only, not the panel', async () => {
+      const a1 = await store.upsertFromSnapshot(
+        {
+          values: {
+            'antigravityUnifiedStateSync.oauthToken': 'Q0ND',
+            'agy.userStatusJson': JSON.stringify({ email: 'pace@example.com' }),
+          },
+          capturedAt: 1,
+        },
+        'Pacing Account'
+      );
+      await store.setActive(a1.id);
+
+      const now = Date.now();
+      const analyzer = (panelProvider as any).burnAnalyzer;
+      await analyzer.record(
+        a1.id,
+        {
+          tierName: 'Google AI Pro Quota',
+          updatedAt: now - 30 * 60_000,
+          source: 'live',
+          gemini: {
+            name: 'Gemini',
+            weekly: { remainingPercent: 95, resetTime: new Date(now + 5 * 86_400_000).toISOString() },
+            fiveHour: { remainingPercent: 60, resetTime: new Date(now + 4 * 3_600_000).toISOString() },
+          },
+          claudeGpt: { name: 'Claude + GPT' },
+        },
+        now - 30 * 60_000
+      );
+      await analyzer.record(
+        a1.id,
+        {
+          tierName: 'Google AI Pro Quota',
+          updatedAt: now,
+          source: 'live',
+          gemini: {
+            name: 'Gemini',
+            weekly: { remainingPercent: 93, resetTime: new Date(now + 5 * 86_400_000).toISOString() },
+            fiveHour: { remainingPercent: 45, resetTime: new Date(now + 4 * 3_600_000).toISOString() },
+          },
+          claudeGpt: { name: 'Claude + GPT' },
+        },
+        now
+      );
+      await store.updateQuota(a1.id, {
+        tierName: 'Google AI Pro Quota',
+        updatedAt: now,
+        source: 'live',
+        gemini: {
+          name: 'Gemini',
+          weekly: { remainingPercent: 93, resetTime: new Date(now + 5 * 86_400_000).toISOString() },
+          fiveHour: { remainingPercent: 45, resetTime: new Date(now + 4 * 3_600_000).toISOString() },
+        },
+        claudeGpt: { name: 'Claude + GPT' },
+      });
+
+      postedMessages.length = 0;
+      await panelProvider.push();
+      const stateMsg = [...postedMessages].reverse().find((m) => m.type === 'state') as any;
+      expect(stateMsg).toBeDefined();
+      // The panel no longer shows a pace strip, so pacing is not sent to the webview.
+      expect(stateMsg).not.toHaveProperty('pacing');
+
+      // The status bar tooltip still carries the pace (used by the burn-rate mode and the hover).
+      const { pacing } = analyzer.analyze(
+        [{ ...(await store.get(a1.id))!, pinned: false }],
+        a1.id,
+        {},
+        now
+      );
+      expect(pacing?.bucket).toBe('gemini.fiveHour');
+      expect(pacing?.burnRatePerHour).toBe(30);
+      const quotaItem = (statusBar as any).quotaItem;
+      expect(quotaItem.tooltip.value).toContain('-30%/h');
     });
   });
 

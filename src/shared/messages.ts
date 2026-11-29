@@ -125,12 +125,32 @@ export interface CaptureSessionState {
   detectedKind?: 'new' | 'saved' | 'active';
 }
 
+export type StatusBarMode = 'minimal' | 'quota' | 'compactGraph' | 'burnRate';
+
+export type PacingBucketId =
+  | 'gemini.fiveHour'
+  | 'claudeGpt.fiveHour'
+  | 'gemini.weekly'
+  | 'claudeGpt.weekly';
+
+export type PacingSafety = 'sustainable' | 'elevated' | 'critical';
+
+export interface PacingAdvisory {
+  bucket: PacingBucketId;
+  burnRatePerHour: number;
+  tteMinutes: number | null;
+  ttrMinutes: number | null;
+  safety: PacingSafety;
+  recommendedDelaySec?: number;
+}
+
 export type ToWebview =
   | {
       type: 'state';
       accounts: AccountMeta[];
       activeId?: string;
       maskEmails?: boolean;
+      statusBarMode?: StatusBarMode;
       mode?: 'profile' | 'tokenSwap';
       addAccountMethod?: 'sideWindow' | 'signOutRestart';
       confirmBeforeSwitch?: boolean;

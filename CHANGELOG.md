@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+Status bar quota display and keyboard shortcuts. Switching, sign-in and quota reading work as in 0.5.0.
+
+### Added
+- **Status bar quota item**: a second item next to the account name shows the signed-in account's quota. Its look is set by the new setting `switchyard.statusBarMode` (also in Settings under **Status bar**):
+  - `quota` (default): `Gem 42% · Cld 80%`.
+  - `compactGraph`: a block bar per model group, for example `Gem [███░░░] 42% · Cld [█████░] 80%`.
+  - `burnRate`: remaining quota plus how fast it is being used, for example `Gem 42% (-18%/h · ~2.3h left) · Cld 80%`.
+  - `minimal`: only the plan badge, for example `Pro`.
+  - The lowest bucket of each group is shown. An estimated value (reset time passed) starts with `~`.
+  - The item turns amber at 15% or less and red at 0%. Clicking it opens the accounts panel.
+- **Status bar tooltip**: hovering either item shows a table with weekly and 5-hour quota and reset times per model group, the current usage pace, links to switch to up to three other accounts, and Refresh, Open Panel and Settings links. Only Switchyard's own commands can run from these links.
+- **Switchyard: Cycle to Next Best Account** (`Ctrl+Alt+S`, `Cmd+Alt+S` on macOS) switches to the saved account ranked best by quota: pinned accounts with quota left first, then the one with the most left. The usual switch confirmation still applies.
+- **Switchyard: Cycle Status Bar Mode** steps through the four status bar modes.
+- `Ctrl+Alt+A` (`Cmd+Alt+A`) opens **Switch Account…**.
+- **Usage pace** (status bar only): the `burnRate` mode and the tooltip show the use per hour for the bucket that will run out first and the time until it runs out. The accounts panel does not show it.
+  - The rate is the drop over the last 30 minutes, spread over at least 10 minutes so one quick drop does not show a huge number. Readings from before a reset are ignored.
+  - After 10 minutes without a drop the rate halves about every 15 minutes, and it is no longer shown below 0.5% per hour.
+  - Without recent readings it uses the last 24 hours of weekly use instead.
+  - The readings behind it are kept for 6 hours (`switchyard.shortQuotaHistory`).
+
+### Changed
+- **Switch Account…** lists the active account first, then pinned accounts, and shows each account's quota (for example `Gem 84%, Cld ~100%`).
+- Quota columns on the active card stack and the trend sparkline shrinks according to the card's own width rather than the window width, so narrow sidebars no longer squeeze them.
+
 ## [0.5.0] - 2026-11-12
 
 Panel redesign. The account-switching, sign-in and quota engines are unchanged on every platform; only the panel and how account names are displayed changed.
