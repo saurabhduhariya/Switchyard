@@ -41,7 +41,8 @@ Switchyard shows two items on the left of the status bar: the signed-in account,
 | `minimal` | `Pro` (plan only) |
 
 - Each group shows its lower bucket (weekly or 5-hour). A `~` means the value is estimated because the reset time has passed.
-- The quota item turns amber at 15% or less and red at 0%. Click it to open the panel.
+- The quota item turns amber at 10% or less and red at 0%. Click it to open the panel.
+- In the panel, quota bars are amber from 25% and red from 10%. These are the same limits the status bar, the quota hint and **Cycle to Next Best Account** use.
 - The burn rate is the drop over the last 30 minutes and fades out when you stop using the model. It is an estimate from Switchyard's own readings, not a number from Google.
 - Hover either item for a table of weekly and 5-hour quota with reset times, links to switch to other accounts, and Refresh, Open Panel and Settings links.
 

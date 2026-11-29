@@ -10,6 +10,8 @@ import {
   quotaTone,
   shortTierName,
 } from '../../webview/src/lib/tier';
+import { type BucketReading, isLowQuota, quotaLevel } from '../../src/shared/quotaRules';
+import { computeQuotaSeverity } from '../../src/shared/statusBarModel';
 
 describe('tier helpers', () => {
   it('detects the Starter tier by name or raw id', () => {
@@ -42,13 +44,28 @@ describe('tier helpers', () => {
 
   it('bands remaining quota into tones', () => {
     expect(quotaTone(100)).toBe('good');
-    expect(quotaTone(31)).toBe('good');
-    expect(quotaTone(30)).toBe('warn');
+    expect(quotaTone(26)).toBe('good');
+    expect(quotaTone(25.5)).toBe('good');
+    expect(quotaTone(25)).toBe('warn');
     expect(quotaTone(11)).toBe('warn');
     expect(quotaTone(10)).toBe('low');
     expect(quotaTone(0)).toBe('low');
     expect(quotaTone(undefined)).toBe('unknown');
     expect(quotaTone(NaN)).toBe('unknown');
+  });
+
+  it('panel colour, status bar and the shared low/healthy rules agree at every percentage', () => {
+    for (let p = 0; p <= 100; p += 0.5) {
+      const reading = { group: 'gemini', window: 'fiveHour', label: 'Gemini 5h', percent: p } as BucketReading;
+      const severity = computeQuotaSeverity([reading]);
+      const tone = quotaTone(p);
+      // red in the panel <=> warning/error in the status bar <=> "low" for suggestions and notifications
+      expect(tone === 'low', `${p}%`).toBe(isLowQuota(p));
+      expect(severity !== 'none', `${p}%`).toBe(isLowQuota(p));
+      expect(severity === 'error', `${p}%`).toBe(p <= 0);
+      // neutral (not amber) in the panel <=> healthy for suggestions and account cycling
+      expect(tone === 'good', `${p}%`).toBe(quotaLevel(p) === 'ok');
+    }
   });
 
   it('clamps bar width', () => {
@@ -128,5 +145,32 @@ describe('tier helpers', () => {
       },
     } as any;
     expect(isPlanTierCompatible('Antigravity Starter', starterWithDisabled5h)).toBe(true);
+    expect(isPlanTierCompatible('Google AI Pro', starterWithDisabled5h)).toBe(false);
+    expect(isPlanTierCompatible('Google AI Ultra', starterWithDisabled5h)).toBe(false);
+
+    // Antigravity 2.6+ returns a 3p-5h bucket on Claude + GPT alongside Starter tierName
+    const starter26Quota = {
+      tierName: 'Antigravity Starter Quota',
+      gemini: { weekly: { remainingPercent: 100 } },
+      claudeGpt: {
+        weekly: { remainingPercent: 100 },
+        fiveHour: { remainingPercent: 100, disabled: false },
+      },
+    } as any;
+    expect(isPlanTierCompatible('Antigravity Starter', starter26Quota)).toBe(true);
+    expect(isPlanTierCompatible('Google AI Pro', starter26Quota)).toBe(false);
+
+    // Starter still rejects unlabeled 3p-5h payloads or any active Gemini 5h bucket
+    expect(
+      isPlanTierCompatible('Antigravity Starter', {
+        claudeGpt: { fiveHour: { remainingPercent: 100, disabled: false } },
+      } as any)
+    ).toBe(false);
+    expect(
+      isPlanTierCompatible('Antigravity Starter', {
+        tierName: 'Antigravity Starter Quota',
+        gemini: { fiveHour: { remainingPercent: 80, disabled: false } },
+      } as any)
+    ).toBe(false);
   });
 });

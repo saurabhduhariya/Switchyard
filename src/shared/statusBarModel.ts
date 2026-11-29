@@ -22,11 +22,10 @@ import { estimateQuotaSummary, shouldEstimate } from './quotaEstimate';
 import {
   type BucketReading,
   type QuotaGroupKey,
+  quotaLevel,
   readBuckets,
   windowsForTier,
 } from './quotaRules';
-
-export const STATUS_BAR_WARNING_PERCENT = 15;
 
 export const TRUSTED_STATUS_BAR_COMMANDS = [
   'switchyard.switchAccount',
@@ -155,9 +154,9 @@ export function computeQuotaSeverity(readings: BucketReading[]): StatusBarSeveri
     .map((r) => r.percent)
     .filter((p): p is number => p !== undefined && !Number.isNaN(p));
   if (numeric.length === 0) return 'none';
-  const minPct = Math.min(...numeric);
-  if (minPct <= 0) return 'error';
-  if (minPct <= STATUS_BAR_WARNING_PERCENT) return 'warning';
+  const level = quotaLevel(Math.min(...numeric));
+  if (level === 'empty') return 'error';
+  if (level === 'low') return 'warning';
   return 'none';
 }
 
@@ -236,9 +235,9 @@ export function formatAccountQuotaBrief(
 }
 
 function severityIcon(percent: number | undefined): string {
-  if (percent === undefined || Number.isNaN(percent)) return '';
-  if (percent <= 0) return ' $(error)';
-  if (percent <= STATUS_BAR_WARNING_PERCENT) return ' $(warning)';
+  const level = quotaLevel(percent);
+  if (level === 'empty') return ' $(error)';
+  if (level === 'low') return ' $(warning)';
   return '';
 }
 

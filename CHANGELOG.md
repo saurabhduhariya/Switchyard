@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Stopping the `agy` hub on Linux and macOS**: the `pkill` command Switchyard uses to stop the hub before a switch, before opening the sign-in window, and when that window closes never ran. Its pattern used syntax `pkill` rejects, so only the hub listed in `hub_*.json` was stopped and any other hub kept the previous account's session. The pattern now only matches programs named `agy` started with `--hub` or `hub`. Antigravity's own windows and the `agy` CLI are never matched.
 - **Stopping the `agy` hub inside WSL**: the cleanup command run in a WSL distro matched its own shell, so `pkill` killed that shell and the cached `hub_*.json` and `user_status.json` files were not removed.
+- **"Save account?" prompt kept coming back**: when you were signed in with an account Switchyard had not saved, the "Save to Switchyard?" notification and the panel's "Save …?" bar reappeared every few seconds. Now the notification appears once per account per session, and a dismissed panel bar stays dismissed. **Ignore** is remembered, also after a restart; to save that account later, use **Switchyard: Add Account**. Saving it clears the Ignore.
+
+### Changed
+- **One definition of "low" quota**: the panel, the status bar, the quota hint and account cycling used different limits (10%, 15%, 25% and 30%). They now share one rule:
+  - **10% or less** is low: red bar and "Low" chip in the panel, amber status bar background with a warning icon in its tooltip, and the level that triggers the quota hint and reset notifications. The status bar used to warn from 15%.
+  - **Above 10% up to 25%** is amber in the panel. It used to be amber up to 30%.
+  - **Above 25%** is healthy: an account must be above 25% (it used to be 25% or more) to be suggested by the quota hint or ranked as healthy by **Cycle to Next Best Account**.
+  - **0%** stays red in the status bar.
 
 ## [0.6.0] - 2026-11-29
 

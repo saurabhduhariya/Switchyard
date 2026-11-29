@@ -78,6 +78,22 @@ describe('accountCarousel', () => {
     expect(selectNextCarouselAccount(accounts, 'active', NOW)?.id).toBe('refilled');
   });
 
+  it('counts a pinned account as healthy only above the amber line (25%)', () => {
+    const at25 = [
+      acct('active', { quota: quota([5, 5], [5, 5]) }),
+      acct('pinned-amber', { pinned: true, quota: quota([25, 90], [90, 90]) }),
+      acct('healthy', { quota: quota([30, 30], [30, 30]) }),
+    ];
+    expect(selectNextCarouselAccount(at25, 'active', NOW)?.id).toBe('healthy');
+
+    const at26 = [
+      acct('active', { quota: quota([5, 5], [5, 5]) }),
+      acct('pinned-ok', { pinned: true, quota: quota([26, 90], [90, 90]) }),
+      acct('healthy', { quota: quota([30, 30], [30, 30]) }),
+    ];
+    expect(selectNextCarouselAccount(at26, 'active', NOW)?.id).toBe('pinned-ok');
+  });
+
   it('uses LRU lastUsedAt to cycle evenly when accounts tie on health and quota', () => {
     const a = acct('a', { lastUsedAt: NOW - 1 * HOUR, quota: quota([100, 100], [100, 100]) });
     const b = acct('b', { lastUsedAt: NOW - 5 * HOUR, quota: quota([100, 100], [100, 100]) });

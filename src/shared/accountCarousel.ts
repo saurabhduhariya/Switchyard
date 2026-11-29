@@ -1,6 +1,6 @@
 import type { AccountMeta } from './messages';
 import { estimateQuotaSummary } from './quotaEstimate';
-import { HEALTHY_QUOTA_PERCENT, readBuckets } from './quotaRules';
+import { quotaLevel, readBuckets } from './quotaRules';
 
 interface CarouselCandidate {
   account: AccountMeta;
@@ -29,13 +29,14 @@ function scoreCandidate(account: AccountMeta, now: number): CarouselCandidate {
   const minPercent = Math.min(...readings.map((r) => r.percent));
   const avgPercent = readings.reduce((sum, r) => sum + r.percent, 0) / readings.length;
 
+  const level = quotaLevel(minPercent);
   let tierRank: number;
-  if (minPercent >= HEALTHY_QUOTA_PERCENT) {
+  if (level === 'ok') {
     tierRank = pinned ? 5 : 4;
-  } else if (minPercent > 0) {
-    tierRank = pinned ? 3 : 2;
-  } else {
+  } else if (level === 'empty') {
     tierRank = pinned ? -1 : -2;
+  } else {
+    tierRank = pinned ? 3 : 2;
   }
 
   return { account, tierRank, minPercent, avgPercent };

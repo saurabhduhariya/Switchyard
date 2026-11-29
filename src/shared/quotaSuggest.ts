@@ -1,6 +1,6 @@
 import type { AccountMeta, SwitchSuggestion } from './messages';
 import { estimateQuotaSummary, shouldEstimate } from './quotaEstimate';
-import { type BucketReading, HEALTHY_QUOTA_PERCENT, LOW_QUOTA_PERCENT, readBuckets } from './quotaRules';
+import { type BucketReading, isLowQuota, quotaLevel, readBuckets } from './quotaRules';
 
 function formatPercent(percent: number, estimated: boolean): string {
   const rounded = Math.round(percent * 100) / 100;
@@ -15,9 +15,10 @@ function joinTexts(parts: string[]): string {
 /**
  * Suggests a better account when the signed-in one is running low.
  *
- * - "Low" means a bucket at or below LOW_QUOTA_PERCENT.
- * - Only buckets that are low are compared. A candidate must have at least HEALTHY_QUOTA_PERCENT
- *   in each of them that it has (Starter accounts have no 5-hour window, so that one does not count against them).
+ * - "Low" means `isLowQuota` (at or below LOW_QUOTA_PERCENT).
+ * - Only buckets that are low are compared. A candidate must be healthy (`quotaLevel` 'ok', above
+ *   WARN_QUOTA_PERCENT) in each of them that it has (Starter accounts have no 5-hour window, so that
+ *   one does not count against them).
  * - The signed-in account's own numbers are estimated when they are not a recent live read, so a
  *   stale "0%" whose reset already passed does not trigger a suggestion.
  * - Other accounts are never live, so their numbers are estimated and flagged as such.
@@ -37,9 +38,7 @@ export function suggestBestAccount(
     ? estimateQuotaSummary(active.quota, now)
     : active.quota;
 
-  const lowBuckets = readBuckets(activeQuota, active.plan).filter(
-    (b) => b.percent !== undefined && b.percent <= LOW_QUOTA_PERCENT
-  );
+  const lowBuckets = readBuckets(activeQuota, active.plan).filter((b) => isLowQuota(b.percent));
   if (lowBuckets.length === 0) return undefined;
 
   interface Candidate {
@@ -61,7 +60,7 @@ export function suggestBestAccount(
       if (
         match &&
         match.percent !== undefined &&
-        match.percent >= HEALTHY_QUOTA_PERCENT &&
+        quotaLevel(match.percent) === 'ok' &&
         match.percent > (low.percent ?? 0)
       ) {
         verified.push(match);

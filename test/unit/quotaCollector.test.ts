@@ -227,6 +227,84 @@ describe('AccountStore.updateQuota', () => {
     expect(quota?.tierName).toBe('g1-pro-tier Quota');
   });
 
+  it('stores live Starter quota even when Antigravity 2.6+ includes a 3p-5h bucket', async () => {
+    const collector = new QuotaCollector();
+    (collector as any).sendConnectRpc = async (_port: number, _token: string, method: string) => {
+      if (method === 'GetUserStatus') {
+        return {
+          userStatus: {
+            userTier: { id: 'free-tier', name: 'Antigravity Starter Quota' },
+            planStatus: { planInfo: { planName: 'Pro' } },
+          },
+        };
+      }
+      if (method === 'RetrieveUserQuotaSummary') {
+        return {
+          response: {
+            groups: [
+              {
+                displayName: 'Gemini Models',
+                buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 1 }],
+              },
+              {
+                displayName: 'Claude and GPT models',
+                buckets: [
+                  { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 1 },
+                  { bucketId: '3p-5h', window: '5h', remainingFraction: 1 },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      return undefined;
+    };
+
+    const quota = await (collector as any).requestLiveQuota({ port: 1234, token: 'test-token' });
+    expect(quota).toBeDefined();
+    expect(quota?.tierName).toBe('Antigravity Starter Quota');
+
+    const memory = new Map<string, unknown>([
+      [
+        'switchyard.accounts',
+        [{ id: 'work', email: 'work@example.com', plan: 'Antigravity Starter', addedAt: 1, fingerprint: 'fp' }],
+      ],
+    ]);
+    const store = new AccountStore({
+      secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} },
+      state: {
+        get: <T>(k: string, d?: T) => (memory.get(k) as T) ?? (d as T),
+        update: async (k: string, v: unknown) => {
+          memory.set(k, v);
+        },
+      },
+    });
+
+    await store.updateQuota('work', quota);
+    const saved = await store.get('work');
+    expect(saved?.quota?.tierName).toBe('Antigravity Starter Quota');
+    expect(saved?.quota?.gemini.weekly?.remainingPercent).toBe(100);
+    expect(saved?.quota?.claudeGpt.weekly?.remainingPercent).toBe(100);
+  });
+
+  it('marks gemini.fiveHour disabled in GetUserStatus fallback for Starter tier', () => {
+    const collector = new QuotaCollector();
+    const parsed = (collector as any).parseUserStatusResponse(
+      {
+        userTier: { id: 'free-tier', name: 'Antigravity Starter Quota' },
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            { label: 'Gemini', quotaInfo: { remainingFraction: 0.9, resetTime: '2026-12-06T00:00:00Z' } },
+          ],
+        },
+      },
+      'live'
+    );
+    expect(parsed.gemini.weekly?.remainingPercent).toBe(90);
+    expect(parsed.gemini.fiveHour?.disabled).toBe(true);
+    expect(parsed.gemini.rolling5hRemaining).toBeUndefined();
+  });
+
   it('decodes state.vscdb protobuf userStatus when sentinel key is followed by newline bytes', async () => {
     const collector = new QuotaCollector();
     // Construct dummy protobuf data with userStatusSentinelKey followed by 0x0A (\n) and valid base64

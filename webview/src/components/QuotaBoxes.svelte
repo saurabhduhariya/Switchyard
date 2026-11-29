@@ -328,7 +328,7 @@
     transition: width 0.3s ease;
   }
 
-  /* Healthy quota is neutral; colour is kept for amber (≤30%) and red (≤10%). */
+  /* Healthy quota is neutral; colour is kept for amber (≤25%) and red (≤10%). See quotaLevel. */
   .tone-good {
     background: color-mix(in srgb, var(--vscode-foreground, #ccc), transparent 45%);
   }

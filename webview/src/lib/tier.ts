@@ -3,7 +3,7 @@
  */
 
 import { shortTierName } from '../../../src/shared/formatQuota';
-import { LOW_QUOTA_PERCENT } from '../../../src/shared/quotaRules';
+import { quotaLevel } from '../../../src/shared/quotaRules';
 
 export {
   hasFiveHourWindow,
@@ -22,12 +22,17 @@ export type QuotaTone = 'good' | 'warn' | 'low' | 'unknown';
 
 /** Colour band for the remaining percentage. Never the only signal: the number is always shown. */
 export function quotaTone(remainingPercent?: number): QuotaTone {
-  if (remainingPercent === undefined || remainingPercent === null || isNaN(remainingPercent)) {
-    return 'unknown';
+  switch (quotaLevel(remainingPercent)) {
+    case 'unknown':
+      return 'unknown';
+    case 'empty':
+    case 'low':
+      return 'low';
+    case 'warn':
+      return 'warn';
+    default:
+      return 'good';
   }
-  if (remainingPercent <= LOW_QUOTA_PERCENT) return 'low';
-  if (remainingPercent <= 30) return 'warn';
-  return 'good';
 }
 
 /** Clamp to 0-100 for drawing a bar. */

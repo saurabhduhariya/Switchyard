@@ -3,15 +3,49 @@ import type { AccountQuotaSummary } from '../../src/shared/messages';
 import {
   DEFAULT_WINDOWS,
   hasFiveHourWindow,
+  isLowQuota,
   isProTier,
   isStarterTier,
   isUltraTier,
+  LOW_QUOTA_PERCENT,
+  quotaLevel,
   readBuckets,
   TIERS,
   tierSpec,
   type TierSpec,
+  WARN_QUOTA_PERCENT,
   windowsForTier,
 } from '../../src/shared/quotaRules';
+
+describe('quotaLevel: the one definition of low', () => {
+  it('uses 10% for low and 25% for amber', () => {
+    expect(LOW_QUOTA_PERCENT).toBe(10);
+    expect(WARN_QUOTA_PERCENT).toBe(25);
+  });
+
+  it.each([
+    [undefined, 'unknown'],
+    [null, 'unknown'],
+    [NaN, 'unknown'],
+    [-3, 'empty'],
+    [0, 'empty'],
+    [0.01, 'low'],
+    [10, 'low'],
+    [10.01, 'warn'],
+    [11, 'warn'],
+    [25, 'warn'],
+    [25.01, 'ok'],
+    [26, 'ok'],
+    [100, 'ok'],
+  ] as const)('%s%% is %s', (pct, level) => {
+    expect(quotaLevel(pct as number | undefined)).toBe(level);
+  });
+
+  it('isLowQuota is true for low and empty only', () => {
+    expect([0, 5, 10].map(isLowQuota)).toEqual([true, true, true]);
+    expect([10.5, 25, 80, undefined, NaN].map(isLowQuota)).toEqual([false, false, false, false, false]);
+  });
+});
 
 const quotaWith = (tierName: string): AccountQuotaSummary => ({
   tierName,

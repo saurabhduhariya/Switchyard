@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { AccountMeta } from '../shared/messages';
-import { accountDisplayName, bucketLabel, LOW_QUOTA_PERCENT, readBuckets } from '../shared/quotaRules';
+import { accountDisplayName, bucketLabel, isLowQuota, readBuckets } from '../shared/quotaRules';
 import type { Logger } from '../util/logger';
 
 export const QUOTA_RESET_NOTIFIED_KEY = 'switchyard.quotaResetNotified';
@@ -47,7 +47,7 @@ export function findQuotaResets(
     if (account.id === activeId || !account.quota) continue;
 
     for (const bucket of readBuckets(account.quota)) {
-      if (bucket.percent === undefined || bucket.percent > LOW_QUOTA_PERCENT) continue;
+      if (!isLowQuota(bucket.percent)) continue;
       if (!bucket.resetTime) continue;
       const resetAt = Date.parse(bucket.resetTime);
       if (Number.isNaN(resetAt) || resetAt > now) continue;

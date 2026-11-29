@@ -76,9 +76,19 @@ describe('suggestBestAccount', () => {
     expect(suggestBestAccount(accounts, 'a', NOW)?.accountId).toBe('b');
   });
 
-  it('does not suggest an account that is itself too low (needs at least 25%)', () => {
-    const accounts = [acct('a', quota({ g: [5, 50], c: [50, 50] })), acct('b', quota({ g: [24, 50], c: [50, 50] }))];
-    expect(suggestBestAccount(accounts, 'a', NOW)).toBeUndefined();
+  it('does not suggest an account that is itself too low (needs more than 25%, the amber line)', () => {
+    const at24 = [acct('a', quota({ g: [5, 50], c: [50, 50] })), acct('b', quota({ g: [24, 50], c: [50, 50] }))];
+    expect(suggestBestAccount(at24, 'a', NOW)).toBeUndefined();
+    const at25 = [acct('a', quota({ g: [5, 50], c: [50, 50] })), acct('b', quota({ g: [25, 50], c: [50, 50] }))];
+    expect(suggestBestAccount(at25, 'a', NOW)).toBeUndefined();
+    const at26 = [acct('a', quota({ g: [5, 50], c: [50, 50] })), acct('b', quota({ g: [26, 50], c: [50, 50] }))];
+    expect(suggestBestAccount(at26, 'a', NOW)?.accountId).toBe('b');
+  });
+
+  it('treats exactly 10% as low and 11% as not low', () => {
+    const others = acct('b', quota({ g: [90, 90], c: [90, 90] }));
+    expect(suggestBestAccount([acct('a', quota({ g: [10, 50], c: [50, 50] })), others], 'a', NOW)?.accountId).toBe('b');
+    expect(suggestBestAccount([acct('a', quota({ g: [11, 50], c: [50, 50] })), others], 'a', NOW)).toBeUndefined();
   });
 
   it('skips accounts with no quota data', () => {

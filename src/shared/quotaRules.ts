@@ -1,11 +1,40 @@
 import type { AccountQuotaSummary, ModelQuotaGroup } from './messages';
 import { toBucket } from './quotaEstimate';
 
-/** At or below this remaining percentage a bucket counts as low / exhausted. */
+/**
+ * The one definition of "low" used everywhere (panel bars and chip, status bar, suggestions,
+ * account cycling, reset notifications). See `quotaLevel`.
+ */
+/** At or below this remaining percentage a bucket is low: red bar, "Low" chip, status bar warning. */
 export const LOW_QUOTA_PERCENT = 10;
 
-/** A suggested account must have at least this much left in the bucket that is running out. */
-export const HEALTHY_QUOTA_PERCENT = 25;
+/** At or below this (and above LOW_QUOTA_PERCENT) a bucket is amber. Above it, the bucket is healthy. */
+export const WARN_QUOTA_PERCENT = 25;
+
+/**
+ * - `empty`: 0% or less left.
+ * - `low`: above 0%, up to LOW_QUOTA_PERCENT.
+ * - `warn`: above LOW_QUOTA_PERCENT, up to WARN_QUOTA_PERCENT.
+ * - `ok`: above WARN_QUOTA_PERCENT (healthy).
+ * - `unknown`: no number.
+ */
+export type QuotaLevel = 'unknown' | 'empty' | 'low' | 'warn' | 'ok';
+
+export function quotaLevel(remainingPercent?: number | null): QuotaLevel {
+  if (remainingPercent === undefined || remainingPercent === null || Number.isNaN(remainingPercent)) {
+    return 'unknown';
+  }
+  if (remainingPercent <= 0) return 'empty';
+  if (remainingPercent <= LOW_QUOTA_PERCENT) return 'low';
+  if (remainingPercent <= WARN_QUOTA_PERCENT) return 'warn';
+  return 'ok';
+}
+
+/** True for `low` and `empty`: the bucket is running out. */
+export function isLowQuota(remainingPercent?: number | null): boolean {
+  const level = quotaLevel(remainingPercent);
+  return level === 'low' || level === 'empty';
+}
 
 export type TierId = 'starter' | 'ultra' | 'pro';
 
@@ -111,18 +140,20 @@ export function isPlanTierCompatible(plan: string | undefined, quota: AccountQuo
   if (!plan) return true;
   const tierName = quota.tierName;
 
-  // 1. Starter accounts must never receive an active 5-hour window or paid tier name
+  // 1. Starter accounts must never receive a paid/generic quota or an active Gemini 5-hour window.
+  // Antigravity 2.6+ returns a `3p-5h` bucket on Claude + GPT alongside `'Antigravity Starter Quota'`;
+  // allow that when the response itself identifies as Starter while still blocking Gemini 5h or paid tiers.
   if (isStarterTier(plan)) {
-    const hasActive5h =
-      (quota.gemini?.fiveHour && !quota.gemini.fiveHour.disabled) ||
-      (quota.claudeGpt?.fiveHour && !quota.claudeGpt.fiveHour.disabled);
-    if (hasActive5h) return false;
     if (tierName && !isStarterTier(tierName)) return false;
+    const hasActiveGemini5h = Boolean(quota.gemini?.fiveHour && !quota.gemini.fiveHour.disabled);
+    if (hasActiveGemini5h) return false;
+    const hasActiveClaude5h = Boolean(quota.claudeGpt?.fiveHour && !quota.claudeGpt.fiveHour.disabled);
+    if (hasActiveClaude5h && (!tierName || !isStarterTier(tierName))) return false;
     return true;
   }
 
-  // 2. Paid accounts (Pro, Ultra, etc.) must never receive a degraded Starter quota lacking a 5h window
-  if (tierName && isStarterTier(tierName) && !quota.gemini?.fiveHour) {
+  // 2. Paid accounts (Pro, Ultra, etc.) must never receive a degraded Starter quota lacking an active 5h window
+  if (tierName && isStarterTier(tierName) && (!quota.gemini?.fiveHour || quota.gemini.fiveHour.disabled)) {
     return false;
   }
 

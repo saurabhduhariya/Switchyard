@@ -3,6 +3,7 @@ import * as net from 'node:net';
 import { extractEmailFromBuffer } from '../accounts/identity';
 import { AccountQuotaSummary, QuotaBucket } from '../accounts/types';
 import type { QuotaErrorKind, QuotaReadError } from '../shared/messages';
+import { hasFiveHourWindow } from '../shared/quotaRules';
 import { readKeys } from '../db/StateDb';
 import { discoverAgyHubEndpoint } from '../platform/agyDaemon';
 import { isWsl, toWindowsPath } from '../platform/wsl';
@@ -709,16 +710,19 @@ export class QuotaCollector {
         ? Math.round(claudeGptConfig.quotaInfo.remainingFraction * 10000) / 100
         : 0;
 
+    const has5h = hasFiveHourWindow(tierName);
     const geminiWeeklyBucket = {
       remainingPercent: geminiRemaining,
       resetTime: geminiConfig?.quotaInfo?.resetTime,
       disabled: false,
     };
-    const gemini5hBucket = {
-      remainingPercent: geminiRemaining,
-      resetTime: geminiConfig?.quotaInfo?.resetTime,
-      disabled: false,
-    };
+    const gemini5hBucket: QuotaBucket = has5h
+      ? {
+          remainingPercent: geminiRemaining,
+          resetTime: geminiConfig?.quotaInfo?.resetTime,
+          disabled: false,
+        }
+      : { disabled: true };
     const claudeWeeklyBucket = {
       remainingPercent: claudeGptRemaining,
       resetTime: claudeGptConfig?.quotaInfo?.resetTime,
@@ -736,8 +740,8 @@ export class QuotaCollector {
         fiveHour: gemini5hBucket,
         weeklyRemaining: geminiRemaining,
         weeklyResetTime: geminiConfig?.quotaInfo?.resetTime,
-        rolling5hRemaining: geminiRemaining,
-        rolling5hResetTime: geminiConfig?.quotaInfo?.resetTime,
+        rolling5hRemaining: has5h ? geminiRemaining : undefined,
+        rolling5hResetTime: has5h ? geminiConfig?.quotaInfo?.resetTime : undefined,
       },
       claudeGpt: {
         name: 'Claude + GPT',
@@ -858,6 +862,7 @@ export class QuotaCollector {
         else if (w === 5) j += 4;
       }
 
+      const has5h = hasFiveHourWindow(tierName);
       return {
         tierName,
         gemini: {
@@ -867,15 +872,17 @@ export class QuotaCollector {
             resetTime: geminiResetTime,
             disabled: false,
           },
-          fiveHour: {
-            remainingPercent: geminiRemaining,
-            resetTime: geminiResetTime,
-            disabled: false,
-          },
+          fiveHour: has5h
+            ? {
+                remainingPercent: geminiRemaining,
+                resetTime: geminiResetTime,
+                disabled: false,
+              }
+            : { disabled: true },
           weeklyRemaining: geminiRemaining ?? 100,
           weeklyResetTime: geminiResetTime,
-          rolling5hRemaining: geminiRemaining,
-          rolling5hResetTime: geminiResetTime,
+          rolling5hRemaining: has5h ? geminiRemaining : undefined,
+          rolling5hResetTime: has5h ? geminiResetTime : undefined,
         },
         claudeGpt: {
           name: 'Claude + GPT',

@@ -11,6 +11,14 @@ import { suggestBestAccount } from '../shared/quotaSuggest';
 export const DISMISSED_SUGGESTIONS_KEY = 'switchyard.dismissedSuggestions';
 const DISMISSED_SUGGESTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Emails (lower case) of signed-in accounts the user chose "Ignore" for, newest last. */
+export const IGNORED_DETECTED_KEY = 'switchyard.ignoredDetectedAccounts';
+const IGNORED_DETECTED_MAX = 20;
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 /** Longest we wait for a last quota read before switching accounts. */
 const QUOTA_BEFORE_SWITCH_TIMEOUT_MS = 2500;
 import type {
@@ -35,6 +43,14 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
 
   private pendingSnapshot?: Snapshot;
+  /** Normalised email of the signed-in account that is not saved yet. */
+  private pendingEmailKey?: string;
+  /** Unsaved accounts that already got the native "Save to Switchyard?" notification this session. */
+  private readonly savePromptedKeys = new Set<string>();
+  /** Unsaved accounts whose panel toast the user dismissed this session. */
+  private readonly toastDismissedKeys = new Set<string>();
+  /** Account the panel toast is currently showing for (reset when the panel reloads). */
+  private toastShownKey?: string;
   private lastDetectedHash?: string;
   private lastSnapshotUpdateMap = new Map<string, number>();
   private _detecting = false;
@@ -93,6 +109,8 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       try {
         switch (msg.type) {
           case 'ready':
+            // A reloaded panel has lost its toast; let the next detection post it again.
+            this.toastShownKey = undefined;
             await this.push();
             await this.detectAndRefresh();
             break;
@@ -148,6 +166,10 @@ export class PanelProvider implements vscode.WebviewViewProvider {
           case 'dismissToast':
             // Only clear pendingSnapshot on explicit dismiss (NOT on save)
             this.pendingSnapshot = undefined;
+            if (this.pendingEmailKey) {
+              this.toastDismissedKeys.add(this.pendingEmailKey);
+            }
+            this.toastShownKey = undefined;
             break;
 
           case 'openSettings':
@@ -475,6 +497,8 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       if (matched) {
         this.dismissedSignOutBanner = false;
         this.pendingSnapshot = undefined;
+        this.pendingEmailKey = undefined;
+        await this.clearSavePrompt(matched.email);
         await this.ctx.globalState?.update('switchyard.addingAccount', undefined);
 
         if (!identity.email && matched.email) {
@@ -535,25 +559,41 @@ export class PanelProvider implements vscode.WebviewViewProvider {
 
         this.pendingSnapshot = snapshot;
         const emailDisplay = identity.email;
-        const candidateId = createAccountId(identity.email);
+        const emailKey = normalizeEmail(identity.email);
+        this.pendingEmailKey = emailKey;
 
         await this.store.setActive(undefined);
 
-        await this.view?.webview.postMessage({
-          type: 'toast',
-          message: `Save ${emailDisplay}?`,
-          accountId: candidateId,
-        });
-
-        void vscode.window.showInformationMessage(
-          `Switchyard detected account: ${emailDisplay}. Save to Switchyard?`,
-          'Save Account',
-          'Ignore'
-        ).then(async (selection) => {
-          if (selection === 'Save Account') {
-            await this.handleSaveDetected();
+        // Detection runs every few seconds: offer to save each unsaved account once, not on every pass.
+        if (!this.isSaveIgnored(emailKey)) {
+          if (!this.toastDismissedKeys.has(emailKey) && this.toastShownKey !== emailKey) {
+            this.toastShownKey = emailKey;
+            await this.view?.webview.postMessage({
+              type: 'toast',
+              message: `Save ${emailDisplay}?`,
+              accountId: createAccountId(identity.email),
+            });
           }
-        });
+
+          if (!this.savePromptedKeys.has(emailKey)) {
+            this.savePromptedKeys.add(emailKey);
+            void Promise.resolve(
+              vscode.window.showInformationMessage(
+                `Switchyard detected account: ${emailDisplay}. Save to Switchyard?`,
+                'Save Account',
+                'Ignore'
+              )
+            )
+              .then(async (selection) => {
+                if (selection === 'Save Account') {
+                  await this.handleSaveDetected();
+                } else if (selection === 'Ignore') {
+                  await this.ignoreDetected(emailKey);
+                }
+              })
+              .catch((err) => this.logger.warn('Save-account prompt failed:', err));
+          }
+        }
       }
 
       await this.push();
@@ -686,6 +726,46 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   /**
    * Saves the detected unsaved session when the user clicks 'Save' on the toast.
    */
+  private getIgnoredDetected(): string[] {
+    const raw = this.ctx.globalState?.get<unknown>(IGNORED_DETECTED_KEY, []);
+    return Array.isArray(raw) ? raw.filter((e): e is string => typeof e === 'string') : [];
+  }
+
+  private isSaveIgnored(emailKey: string): boolean {
+    return this.getIgnoredDetected().includes(emailKey);
+  }
+
+  /** "Ignore" on the save prompt: stop offering to save this account, also after a restart. */
+  private async ignoreDetected(emailKey: string): Promise<void> {
+    const next = [...this.getIgnoredDetected().filter((e) => e !== emailKey), emailKey].slice(-IGNORED_DETECTED_MAX);
+    await this.ctx.globalState?.update(IGNORED_DETECTED_KEY, next);
+    this.toastDismissedKeys.add(emailKey);
+    if (this.toastShownKey === emailKey) {
+      this.toastShownKey = undefined;
+      await this.view?.webview.postMessage({ type: 'toast', message: '' });
+    }
+  }
+
+  /**
+   * A saved account is signed in: hide any "Save …?" toast (that login is gone or now saved)
+   * and forget an earlier "Ignore" for this email, so it is offered again if it is ever removed.
+   */
+  private async clearSavePrompt(email: string | undefined): Promise<void> {
+    if (this.toastShownKey !== undefined) {
+      this.toastShownKey = undefined;
+      await this.view?.webview.postMessage({ type: 'toast', message: '' });
+    }
+    if (!email) return;
+    const key = normalizeEmail(email);
+    const ignored = this.getIgnoredDetected();
+    if (ignored.includes(key)) {
+      await this.ctx.globalState?.update(
+        IGNORED_DETECTED_KEY,
+        ignored.filter((e) => e !== key)
+      );
+    }
+  }
+
   public async handleSaveDetected(): Promise<void> {
     this.logger.info('Handling saveDetected request...');
 
@@ -722,6 +802,8 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     this.lastDetectedHash = contentHash;
     this.lastSnapshotUpdateMap.set(meta.id, Date.now());
     this.pendingSnapshot = undefined;
+    this.pendingEmailKey = undefined;
+    await this.clearSavePrompt(meta.email);
     await this.push();
 
     this.logger.info(`Successfully saved account: ${meta.email}`);

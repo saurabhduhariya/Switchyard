@@ -59,7 +59,7 @@ import { AccountStore, MementoLike, SecretStorageLike } from '../../src/accounts
 import { AuthDetector } from '../../src/accounts/AuthDetector';
 import { SECRET_PREFIX } from '../../src/constants';
 import type { ToWebview } from '../../src/shared/messages';
-import { PanelProvider } from '../../src/ui/PanelProvider';
+import { IGNORED_DETECTED_KEY, PanelProvider } from '../../src/ui/PanelProvider';
 import { StatusBar } from '../../src/ui/StatusBar';
 import { Logger, OutputChannelLike } from '../../src/util/logger';
 import { makeSyntheticSessionEntries, writeSyntheticDb } from '../fixtures/makeDb';
@@ -987,6 +987,148 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect(saved).toBeDefined();
       expect(await store.activeId()).toBe(saved!.id);
       expect(state.get('switchyard.addingAccount')).toBeUndefined();
+    });
+  });
+
+  describe('save prompt for a signed-in account that is not saved', () => {
+    const EMAIL = 'unsaved@domain.com';
+    const promptCalls = () =>
+      vi
+        .mocked(vscode.window.showInformationMessage)
+        .mock.calls.filter((c) => String(c[0]).includes('Save to Switchyard?'));
+    const saveToasts = () =>
+      postedMessages.filter((m) => m.type === 'toast' && m.message.startsWith('Save '));
+    const clearToasts = () => postedMessages.filter((m) => m.type === 'toast' && m.message === '');
+    const handlerOf = (view: any) =>
+      vi.mocked(view.webview.onDidReceiveMessage).mock.calls[0]![0] as (m: any) => Promise<void>;
+    const answerPrompt = (answer: string | undefined) =>
+      vi.mocked(vscode.window.showInformationMessage).mockImplementation(((msg: string) =>
+        Promise.resolve(String(msg).includes('Save to Switchyard?') ? answer : undefined)) as any);
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    beforeEach(async () => {
+      vi.mocked(vscode.window.showInformationMessage).mockReset();
+      await writeSyntheticDb(dbPath, makeSyntheticSessionEntries({ email: EMAIL, plan: 'AI Pro' }));
+      postedMessages.length = 0;
+    });
+
+    afterEach(() => {
+      vi.mocked(vscode.window.showInformationMessage).mockReset();
+    });
+
+    it('asks once, not on every detection pass', async () => {
+      await panelProvider.detectAndRefresh();
+      await panelProvider.detectAndRefresh();
+      await panelProvider.detectAndRefresh();
+
+      expect(promptCalls()).toHaveLength(1);
+      expect(promptCalls()[0]!.slice(1)).toEqual(['Save Account', 'Ignore']);
+      expect(saveToasts()).toHaveLength(1);
+      expect((saveToasts()[0] as any).message).toBe(`Save ${EMAIL}?`);
+      // The account is still known as pending, so Save keeps working.
+      expect((panelProvider as any).pendingSnapshot).toBeDefined();
+    });
+
+    it('"Save Account" on the notification saves it', async () => {
+      answerPrompt('Save Account');
+      await panelProvider.detectAndRefresh();
+      await settle();
+      await settle();
+
+      const saved = await store.getByEmail(EMAIL);
+      expect(saved).toBeDefined();
+      expect(await store.activeId()).toBe(saved!.id);
+      expect(clearToasts().length).toBeGreaterThan(0);
+    });
+
+    it('"Ignore" is remembered after a restart and hides the panel toast', async () => {
+      answerPrompt('Ignore');
+      await panelProvider.detectAndRefresh();
+      await settle();
+
+      expect(state.get(IGNORED_DETECTED_KEY)).toEqual([EMAIL]);
+      expect(clearToasts()).toHaveLength(1);
+
+      // A new window / restart: same globalState, fresh PanelProvider.
+      vi.mocked(vscode.window.showInformationMessage).mockClear();
+      postedMessages.length = 0;
+      const again = new PanelProvider(fakeContext, store, new AuthDetector(dbPath), logger, statusBar);
+      again.resolveWebviewView(fakeWebviewView);
+      await again.detectAndRefresh();
+      await again.detectAndRefresh();
+
+      expect(promptCalls()).toHaveLength(0);
+      expect(saveToasts()).toHaveLength(0);
+      expect(await store.list()).toHaveLength(0);
+    });
+
+    it('closing the notification without choosing stores nothing', async () => {
+      answerPrompt(undefined);
+      await panelProvider.detectAndRefresh();
+      await settle();
+      expect(state.get(IGNORED_DETECTED_KEY)).toBeUndefined();
+    });
+
+    it('ignoring one account does not hide the prompt for another', async () => {
+      answerPrompt('Ignore');
+      await panelProvider.detectAndRefresh();
+      await settle();
+
+      await writeSyntheticDb(dbPath, makeSyntheticSessionEntries({ email: 'other@domain.com', plan: 'AI Pro' }));
+      await panelProvider.detectAndRefresh();
+
+      expect(promptCalls().map((c) => String(c[0]))).toEqual([
+        `Switchyard detected account: ${EMAIL}. Save to Switchyard?`,
+        'Switchyard detected account: other@domain.com. Save to Switchyard?',
+      ]);
+    });
+
+    it('a dismissed panel toast stays dismissed, but Save still works afterwards', async () => {
+      await panelProvider.detectAndRefresh();
+      const handler = handlerOf(fakeWebviewView);
+      await handler({ type: 'dismissToast' });
+      await panelProvider.detectAndRefresh();
+      await handler({ type: 'ready' });
+
+      expect(saveToasts()).toHaveLength(1);
+      expect(promptCalls()).toHaveLength(1);
+
+      await panelProvider.handleSaveDetected();
+      expect(await store.getByEmail(EMAIL)).toBeDefined();
+    });
+
+    it('a reloaded panel gets the toast again (the notification is not repeated)', async () => {
+      await panelProvider.detectAndRefresh();
+      await handlerOf(fakeWebviewView)({ type: 'ready' });
+
+      expect(saveToasts()).toHaveLength(2);
+      expect(promptCalls()).toHaveLength(1);
+    });
+
+    it('saving the account later forgets the earlier "Ignore"', async () => {
+      answerPrompt('Ignore');
+      await panelProvider.detectAndRefresh();
+      await settle();
+      expect(state.get(IGNORED_DETECTED_KEY)).toEqual([EMAIL]);
+
+      // e.g. "Switchyard: Add Account" from the Command Palette
+      await panelProvider.handleSaveDetected();
+
+      expect(await store.getByEmail(EMAIL)).toBeDefined();
+      expect(state.get(IGNORED_DETECTED_KEY)).toEqual([]);
+    });
+
+    it('keeps at most 20 ignored accounts, dropping the oldest', async () => {
+      const old = Array.from({ length: 20 }, (_, i) => `old${i}@domain.com`);
+      await state.update(IGNORED_DETECTED_KEY, old);
+      answerPrompt('Ignore');
+      await panelProvider.detectAndRefresh();
+      await settle();
+
+      const list = state.get<string[]>(IGNORED_DETECTED_KEY);
+      expect(list).toHaveLength(20);
+      expect(list[19]).toBe(EMAIL);
+      expect(list).not.toContain('old0@domain.com');
     });
   });
 
