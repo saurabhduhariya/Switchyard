@@ -6,6 +6,7 @@
     QuotaTrendSeries,
   } from '../../../src/shared/messages';
   import { estimateQuotaSummary, hasEstimates } from '../../../src/shared/quotaEstimate';
+  import { groupRows, type BucketReading } from '../../../src/shared/quotaRules';
   import { formatCountdown, formatPercentage, formatPercentShort } from '../lib/formatQuota';
   import { barWidth, quotaTone, windowsForTier } from '../lib/tier';
   import { describeTrend, formatTrendShort } from '../lib/trend';
@@ -105,6 +106,29 @@
   let claude5hReset = $derived(
     getBucketCountdown(quota?.claudeGpt?.fiveHour, quota?.claudeGpt?.rolling5hResetTime)
   );
+
+  // Compact rows: weekly and 5h side by side; the bar follows whichever runs out first.
+  let compactRows = $derived(groupRows(quota, tierName || quota?.tierName));
+
+  function readingText(r?: BucketReading): string {
+    return `${r?.estimated ? '~' : ''}${formatPercentShort(r?.percent)}`;
+  }
+
+  function compactTitle(row: (typeof compactRows)[number]): string {
+    const part = (name: string, r?: BucketReading) =>
+      r ? `${name} ${r.estimated ? 'about ' : ''}${formatPercentage(r.percent)}` : undefined;
+    const parts = [part('weekly', row.weekly), part('5h', row.fiveHour)].filter(Boolean);
+    const text = `${row.label}: ${parts.length ? parts.join(', ') : 'no reading'}`;
+    const differs =
+      row.weekly?.percent !== undefined &&
+      row.fiveHour?.percent !== undefined &&
+      row.weekly.percent !== row.fiveHour.percent;
+    const lowestNote =
+      differs && row.lowest
+        ? `. The bar shows the ${row.lowest.window === 'fiveHour' ? '5h' : 'weekly'} quota, which has less left`
+        : '';
+    return `${text}${lowestNote}${planNote ? `. ${planNote}` : ''}`;
+  }
 </script>
 
 {#snippet trendRow(series: QuotaTrendSeries | undefined, group: string)}
@@ -156,12 +180,21 @@
   <div class="empty-note" role="note">{emptyText}</div>
 {:else if compact}
   <div class="compact-grid">
-    {#each [{ name: 'Gemini', weekly: geminiWeekly, five: gemini5h, est: quota?.gemini?.weekly?.estimated === true }, { name: 'Claude + GPT', weekly: claudeWeekly, five: claude5h, est: quota?.claudeGpt?.weekly?.estimated === true }] as g (g.name)}
-      <div class="compact-item" title="{g.name}: weekly {formatPercentage(g.weekly)}{showFiveHour ? `, 5h ${formatPercentage(g.five)}` : ''}{planNote ? `. ${planNote}` : ''}">
-        <span class="compact-name">{g.name}</span>
-        <span class="compact-val">{g.est ? '~' : ''}{formatPercentShort(g.weekly)}</span>
+    {#each compactRows as row (row.group)}
+      <div class="compact-item" title={compactTitle(row)}>
+        <span class="compact-name">{row.label}</span>
+        <span class="compact-vals">
+          <span class="compact-val" class:dash={row.weekly?.percent === undefined}>
+            <span class="sr-only">weekly </span>{readingText(row.weekly)}
+          </span>
+          {#if row.fiveHour}
+            <span class="compact-five">
+              <span class="sep" aria-hidden="true">·</span> 5h <span class="compact-five-val">{readingText(row.fiveHour)}</span>
+            </span>
+          {/if}
+        </span>
         <div class="bar thin" aria-hidden="true">
-          <div class="bar-fill tone-{quotaTone(g.weekly)}" style:width="{barWidth(g.weekly)}%"></div>
+          <div class="bar-fill tone-{quotaTone(row.lowest?.percent)}" style:width="{barWidth(row.lowest?.percent)}%"></div>
         </div>
       </div>
     {/each}
@@ -396,12 +429,50 @@
     }
   }
 
+  /* Name on the left, values on the right; the values drop below the name when the column is narrow. */
   .compact-item {
-    display: grid;
-    grid-template-columns: 1fr auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
+    justify-content: space-between;
     gap: 3px 6px;
     min-width: 0;
+  }
+
+  .compact-vals {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    white-space: nowrap;
+    margin-left: auto;
+  }
+
+  .compact-five {
+    font-size: 10.5px;
+    color: var(--vscode-descriptionForeground, #8c8c8c);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .compact-five-val {
+    font-weight: 600;
+  }
+
+  .compact-val.dash {
+    color: var(--vscode-descriptionForeground, #8c8c8c);
+    font-weight: 500;
+  }
+
+  .sep {
+    opacity: 0.6;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
   .compact-name {
@@ -419,7 +490,7 @@
   }
 
   .compact-item .bar {
-    grid-column: 1 / -1;
+    flex-basis: 100%;
   }
 
   @media (prefers-reduced-motion: reduce) {

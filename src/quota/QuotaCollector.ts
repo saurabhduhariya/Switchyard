@@ -58,6 +58,49 @@ interface GetUserStatusResponse {
   };
 }
 
+export type QuotaGroupId = 'gemini' | 'claudeGpt';
+export type QuotaWindowId = 'weekly' | 'fiveHour';
+
+/**
+ * Which model group a RetrieveUserQuotaSummary group is. Bucket ids are checked first
+ * (`gemini-weekly`, `3p-5h`), because display names are for people and change more often.
+ */
+export function classifyQuotaGroup(group: {
+  displayName?: string;
+  buckets?: Array<{ bucketId?: string }>;
+}): QuotaGroupId | undefined {
+  const ids = (group.buckets ?? []).map((b) => (b.bucketId ?? '').toLowerCase());
+  if (ids.some((id) => id.startsWith('gemini'))) return 'gemini';
+  if (ids.some((id) => id.startsWith('3p') || id.startsWith('third'))) return 'claudeGpt';
+  const name = (group.displayName ?? '').toLowerCase();
+  if (name.includes('gemini')) return 'gemini';
+  if (name.includes('claude') || name.includes('gpt') || name.includes('3p') || name.includes('third-party')) {
+    return 'claudeGpt';
+  }
+  return undefined;
+}
+
+/** Which window a bucket is, from its `window` field or its id. */
+export function classifyQuotaWindow(bucket: { window?: string; bucketId?: string }): QuotaWindowId | undefined {
+  const w = (bucket.window ?? '').toLowerCase().replace(/[\s_-]/g, '');
+  const id = (bucket.bucketId ?? '').toLowerCase();
+  if (w === 'weekly' || w === 'week' || w === '7d' || id.includes('weekly')) return 'weekly';
+  if (w === '5h' || w === 'fivehour' || w === '5hour' || id.includes('5h')) return 'fiveHour';
+  return undefined;
+}
+
+/**
+ * Remaining percentage of a bucket that is present and not disabled. proto3 JSON leaves out
+ * zero values, so a bucket with a reset time but no fraction has none left (0%). Without either
+ * the value is unknown.
+ */
+function remainingPercentOf(fraction: number | undefined | null, resetTime: unknown): number | undefined {
+  if (typeof fraction === 'number' && !Number.isNaN(fraction)) {
+    return Math.round(fraction * 10000) / 100;
+  }
+  return resetTime ? 0 : undefined;
+}
+
 /** What a quota read produced: numbers, or the reason there are none. */
 export interface QuotaReadResult {
   quota?: AccountQuotaSummary;
@@ -597,15 +640,45 @@ export class QuotaCollector {
 
   private toBucket(dto?: QuotaBucketDto): QuotaBucket | undefined {
     if (!dto) return undefined;
+    const disabled = dto.disabled === true;
     const remainingFraction = typeof dto.remainingFraction === 'number' ? dto.remainingFraction : undefined;
-    const remainingPercent =
-      remainingFraction !== undefined ? Math.round(remainingFraction * 10000) / 100 : undefined;
+    const remainingPercent = disabled
+      ? remainingFraction !== undefined
+        ? Math.round(remainingFraction * 10000) / 100
+        : undefined
+      : remainingPercentOf(remainingFraction, dto.resetTime);
     return {
-      remainingFraction,
+      remainingFraction: remainingFraction ?? (remainingPercent === 0 ? 0 : undefined),
       remainingPercent,
       resetTime: dto.resetTime,
-      disabled: dto.disabled === true,
+      disabled,
     };
+  }
+
+  /** Names this collector already logged as unrecognised, so each is logged once per session. */
+  private readonly loggedUnknown = new Set<string>();
+
+  private logUnknownOnce(kind: string, value: string | undefined): void {
+    const key = `${kind}:${value ?? ''}`;
+    if (this.loggedUnknown.has(key)) return;
+    this.loggedUnknown.add(key);
+    this.logger?.debug(`Unrecognised quota ${kind} "${value ?? ''}"; it is ignored`);
+  }
+
+  /** Of several buckets for the same window, the one that runs out first (enabled ones preferred). */
+  private pickLowest(dtos: QuotaBucketDto[]): QuotaBucketDto | undefined {
+    const enabled = dtos.filter((d) => d.disabled !== true);
+    const pool = enabled.length > 0 ? enabled : dtos;
+    let best: QuotaBucketDto | undefined;
+    let bestPct = Infinity;
+    for (const d of pool) {
+      const pct = remainingPercentOf(d.remainingFraction, d.resetTime) ?? Infinity;
+      if (best === undefined || pct < bestPct) {
+        best = d;
+        bestPct = pct;
+      }
+    }
+    return best;
   }
 
   /**
@@ -622,33 +695,39 @@ export class QuotaCollector {
     }
 
     const groups = quotaData.groups || [];
-    const geminiGroup = groups.find((g) => g.displayName?.toLowerCase().includes('gemini'));
-    const claudeGroup = groups.find(
-      (g) =>
-        g.displayName?.toLowerCase().includes('claude') ||
-        g.displayName?.toLowerCase().includes('gpt') ||
-        g.displayName?.toLowerCase().includes('3p') ||
-        g.displayName?.toLowerCase().includes('third-party')
-    );
+    const keys = groups.map((g) => classifyQuotaGroup(g));
+    // Exactly two groups with one recognised: the other one is the remaining group.
+    if (groups.length === 2 && keys.filter(Boolean).length === 1) {
+      const known = keys.find(Boolean);
+      const other: QuotaGroupId = known === 'gemini' ? 'claudeGpt' : 'gemini';
+      for (let i = 0; i < keys.length; i++) if (!keys[i]) keys[i] = other;
+    }
 
-    const geminiWeeklyDto = geminiGroup?.buckets?.find(
-      (b) => b.window?.toLowerCase() === 'weekly' || b.bucketId?.toLowerCase().includes('weekly')
-    );
-    const gemini5hDto = geminiGroup?.buckets?.find(
-      (b) => b.window?.toLowerCase() === '5h' || b.bucketId?.toLowerCase().includes('5h')
-    );
+    // Every bucket per group and window; when several groups map to one key, the lowest wins.
+    const found: Record<QuotaGroupId, Record<QuotaWindowId, QuotaBucketDto[]>> = {
+      gemini: { weekly: [], fiveHour: [] },
+      claudeGpt: { weekly: [], fiveHour: [] },
+    };
+    groups.forEach((g, i) => {
+      const key = keys[i];
+      if (!key) {
+        this.logUnknownOnce('group', g.displayName);
+        return;
+      }
+      for (const b of g.buckets ?? []) {
+        const window = classifyQuotaWindow(b);
+        if (!window) {
+          this.logUnknownOnce('window', b.window ?? b.bucketId);
+          continue;
+        }
+        found[key][window].push(b);
+      }
+    });
 
-    const claudeWeeklyDto = claudeGroup?.buckets?.find(
-      (b) => b.window?.toLowerCase() === 'weekly' || b.bucketId?.toLowerCase().includes('weekly')
-    );
-    const claude5hDto = claudeGroup?.buckets?.find(
-      (b) => b.window?.toLowerCase() === '5h' || b.bucketId?.toLowerCase().includes('5h')
-    );
-
-    const geminiWeekly = this.toBucket(geminiWeeklyDto);
-    const gemini5h = this.toBucket(gemini5hDto);
-    const claudeWeekly = this.toBucket(claudeWeeklyDto);
-    const claude5h = this.toBucket(claude5hDto);
+    const geminiWeekly = this.toBucket(this.pickLowest(found.gemini.weekly));
+    const gemini5h = this.toBucket(this.pickLowest(found.gemini.fiveHour));
+    const claudeWeekly = this.toBucket(this.pickLowest(found.claudeGpt.weekly));
+    const claude5h = this.toBucket(this.pickLowest(found.claudeGpt.fiveHour));
 
     return {
       tierName,
@@ -665,7 +744,8 @@ export class QuotaCollector {
         name: 'Claude + GPT',
         weekly: claudeWeekly,
         fiveHour: claude5h,
-        weeklyRemaining: claudeWeekly?.remainingPercent ?? 0,
+        // Missing group means unknown, never 0% (which would show a red "Low" bar for no reason).
+        weeklyRemaining: claudeWeekly?.disabled ? undefined : claudeWeekly?.remainingPercent,
         weeklyResetTime: claudeWeekly?.resetTime,
         rolling5hRemaining: claude5h?.disabled ? undefined : claude5h?.remainingPercent,
         rolling5hResetTime: claude5h?.disabled ? undefined : claude5h?.resetTime,
@@ -688,46 +768,58 @@ export class QuotaCollector {
     }
 
     const configs = userStatus.cascadeModelConfigData?.clientModelConfigs || [];
+    const isGemini = (c: ClientModelConfig) => (c.label ?? c.modelName ?? '').toLowerCase().includes('gemini');
+    const isClaudeGpt = (c: ClientModelConfig) => {
+      const l = (c.label ?? c.modelName ?? '').toLowerCase();
+      return l.includes('claude') || l.includes('gpt');
+    };
+    // All models in a group share one pool, so the lowest one is the group's value. Picking the
+    // first match would follow whichever model happens to be listed first (and models get removed).
+    const lowestOf = (match: (c: ClientModelConfig) => boolean): ClientModelConfig | undefined => {
+      let best: ClientModelConfig | undefined;
+      let bestPct = Infinity;
+      for (const c of configs) {
+        if (!match(c)) continue;
+        const pct = remainingPercentOf(c.quotaInfo?.remainingFraction, c.quotaInfo?.resetTime);
+        if (pct === undefined) continue;
+        if (pct < bestPct) {
+          best = c;
+          bestPct = pct;
+        }
+      }
+      return best;
+    };
 
-    const geminiConfig = configs.find(
-      (c) => c.label?.toLowerCase().includes('gemini') && c.quotaInfo?.remainingFraction !== undefined
-    );
+    const geminiConfig = lowestOf(isGemini);
+    const claudeGptConfig = lowestOf(isClaudeGpt);
 
-    const claudeGptConfig = configs.find(
-      (c) =>
-        (c.label?.toLowerCase().includes('claude') || c.label?.toLowerCase().includes('gpt')) &&
-        c.quotaInfo?.resetTime !== undefined
-    );
+    const geminiRemaining = geminiConfig
+      ? remainingPercentOf(geminiConfig.quotaInfo?.remainingFraction, geminiConfig.quotaInfo?.resetTime)
+      : undefined;
 
-    const geminiRemaining =
-      geminiConfig?.quotaInfo?.remainingFraction !== undefined
-        ? Math.round(geminiConfig.quotaInfo.remainingFraction * 10000) / 100
-        : undefined;
+    // A Claude/GPT config with a reset time but no fraction has none left (proto3 drops 0).
+    // No Claude/GPT config at all means unknown, not 0%.
+    const claudeGptRemaining = claudeGptConfig
+      ? remainingPercentOf(claudeGptConfig.quotaInfo?.remainingFraction, claudeGptConfig.quotaInfo?.resetTime)
+      : undefined;
 
-    const claudeGptRemaining =
-      claudeGptConfig?.quotaInfo?.remainingFraction !== undefined &&
-      claudeGptConfig?.quotaInfo?.remainingFraction !== null
-        ? Math.round(claudeGptConfig.quotaInfo.remainingFraction * 10000) / 100
-        : 0;
-
+    // GetUserStatus gives one number per model, not one per window. It is shown as the weekly
+    // value only; copying it into a 5-hour bucket would invent a reading. Tiers without a 5-hour
+    // window keep an explicit disabled bucket.
     const has5h = hasFiveHourWindow(tierName);
     const geminiWeeklyBucket = {
       remainingPercent: geminiRemaining,
       resetTime: geminiConfig?.quotaInfo?.resetTime,
       disabled: false,
     };
-    const gemini5hBucket: QuotaBucket = has5h
+    const gemini5hBucket: QuotaBucket | undefined = has5h ? undefined : { disabled: true };
+    const claudeWeeklyBucket: QuotaBucket | undefined = claudeGptConfig
       ? {
-          remainingPercent: geminiRemaining,
-          resetTime: geminiConfig?.quotaInfo?.resetTime,
+          remainingPercent: claudeGptRemaining,
+          resetTime: claudeGptConfig.quotaInfo?.resetTime,
           disabled: false,
         }
-      : { disabled: true };
-    const claudeWeeklyBucket = {
-      remainingPercent: claudeGptRemaining,
-      resetTime: claudeGptConfig?.quotaInfo?.resetTime,
-      disabled: false,
-    };
+      : undefined;
     const claude5hBucket = {
       disabled: true,
     };
@@ -740,8 +832,8 @@ export class QuotaCollector {
         fiveHour: gemini5hBucket,
         weeklyRemaining: geminiRemaining,
         weeklyResetTime: geminiConfig?.quotaInfo?.resetTime,
-        rolling5hRemaining: has5h ? geminiRemaining : undefined,
-        rolling5hResetTime: has5h ? geminiConfig?.quotaInfo?.resetTime : undefined,
+        rolling5hRemaining: undefined,
+        rolling5hResetTime: undefined,
       },
       claudeGpt: {
         name: 'Claude + GPT',
@@ -832,7 +924,9 @@ export class QuotaCollector {
 
       let geminiRemaining: number | undefined;
       let geminiResetTime: string | undefined;
+      let claudeRemaining: number | undefined;
       let claudeResetTime: string | undefined;
+      let claudeFound = false;
 
       let j = 0;
       while (j < field33.length) {
@@ -851,8 +945,11 @@ export class QuotaCollector {
               if (resetSec) {
                 geminiResetTime = new Date(resetSec * 1000).toISOString();
               }
-            } else if (label && (label.toLowerCase().includes('claude') || label.toLowerCase().includes('gpt')) && resetSec && !claudeResetTime) {
+            } else if (label && (label.toLowerCase().includes('claude') || label.toLowerCase().includes('gpt')) && resetSec && !claudeFound) {
+              claudeFound = true;
               claudeResetTime = new Date(resetSec * 1000).toISOString();
+              // proto3 drops a 0 float, so a config with a reset time but no fraction has none left.
+              claudeRemaining = remainingPercentOf(fraction, claudeResetTime);
             }
           }
         } else if (w === 0) {
@@ -862,39 +959,32 @@ export class QuotaCollector {
         else if (w === 5) j += 4;
       }
 
+      // Like GetUserStatus: one number per model, shown as the weekly value only. A value that
+      // could not be decoded is unknown; it is never filled in as 100% or 0%.
       const has5h = hasFiveHourWindow(tierName);
       return {
         tierName,
         gemini: {
           name: 'Gemini',
-          weekly: {
-            remainingPercent: geminiRemaining ?? 100,
-            resetTime: geminiResetTime,
-            disabled: false,
-          },
-          fiveHour: has5h
-            ? {
-                remainingPercent: geminiRemaining,
-                resetTime: geminiResetTime,
-                disabled: false,
-              }
-            : { disabled: true },
-          weeklyRemaining: geminiRemaining ?? 100,
+          weekly:
+            geminiRemaining !== undefined || geminiResetTime
+              ? { remainingPercent: geminiRemaining, resetTime: geminiResetTime, disabled: false }
+              : undefined,
+          fiveHour: has5h ? undefined : { disabled: true },
+          weeklyRemaining: geminiRemaining,
           weeklyResetTime: geminiResetTime,
-          rolling5hRemaining: has5h ? geminiRemaining : undefined,
-          rolling5hResetTime: has5h ? geminiResetTime : undefined,
+          rolling5hRemaining: undefined,
+          rolling5hResetTime: undefined,
         },
         claudeGpt: {
           name: 'Claude + GPT',
-          weekly: {
-            remainingPercent: 0,
-            resetTime: claudeResetTime,
-            disabled: false,
-          },
+          weekly: claudeFound
+            ? { remainingPercent: claudeRemaining, resetTime: claudeResetTime, disabled: false }
+            : undefined,
           fiveHour: {
             disabled: true,
           },
-          weeklyRemaining: 0,
+          weeklyRemaining: claudeRemaining,
           weeklyResetTime: claudeResetTime,
           rolling5hRemaining: undefined,
           rolling5hResetTime: undefined,

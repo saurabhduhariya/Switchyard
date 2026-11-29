@@ -246,4 +246,36 @@ export function readBuckets(quota: AccountQuotaSummary | undefined, tierOrPlan?:
   ];
 }
 
+/** One model group's buckets, for compact one-line displays. */
+export interface GroupRow {
+  group: QuotaGroupKey;
+  /** "Gemini", "Claude + GPT" */
+  label: string;
+  weekly?: BucketReading;
+  /** Only when the tier has a 5-hour window and the bucket is not disabled. */
+  fiveHour?: BucketReading;
+  /** The bucket with less left (it runs out first); weekly on a tie. Undefined when nothing is known. */
+  lowest?: BucketReading;
+}
+
+/**
+ * Gemini and Claude + GPT rows (always both, in that order), built on `readBuckets`, so a window
+ * the tier does not have (5h on Starter) or a disabled bucket is never shown.
+ */
+export function groupRows(quota: AccountQuotaSummary | undefined, tierOrPlan?: string): GroupRow[] {
+  const readings = readBuckets(quota, tierOrPlan);
+  return (['gemini', 'claudeGpt'] as const).map((group) => {
+    const weekly = readings.find((r) => r.group === group && r.window === 'weekly');
+    const fiveHour = readings.find((r) => r.group === group && r.window === 'fiveHour');
+    const known = [weekly, fiveHour].filter(
+      (r): r is BucketReading & { percent: number } => r?.percent !== undefined && !Number.isNaN(r.percent)
+    );
+    let lowest: BucketReading | undefined = known[0];
+    for (const r of known) {
+      if (lowest?.percent !== undefined && r.percent < lowest.percent) lowest = r;
+    }
+    return { group, label: GROUP_LABEL[group], weekly, fiveHour, lowest };
+  });
+}
+
 export { accountDisplayName } from './accountName';
