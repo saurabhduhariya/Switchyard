@@ -798,6 +798,28 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect(lastState().suggestion).toBeUndefined();
     });
 
+    it('names the same account as Ctrl+Alt+S and the status bar when a pinned account ties', async () => {
+      const { a, b } = await setup();
+      const c = await store.upsertFromSnapshot({ values: { 'antigravityUnifiedStateSync.oauthToken': 'Q0ND' }, capturedAt: 3 }, 'C');
+      await store.updateQuota(c.id, q(90)); // same numbers as B
+      await state.update('switchyard.pinned', [c.id]);
+      useConfig({ confirmBeforeSwitch: false });
+
+      await panelProvider.push();
+      expect(lastState().suggestion.accountId).toBe(c.id); // pinned wins the tie (it used to be B by email)
+
+      const quotaItem = (statusBar as any).quotaItem;
+      const firstLink = quotaItem.tooltip.value.match(/switchyard\.switchAccount\?([^)]+)\)/)?.[1];
+      expect(JSON.parse(decodeURIComponent(firstLink))).toEqual([c.id]);
+
+      const switchSpy = vi.fn(async () => ({ ok: true, mode: 'tokenSwap' as const }));
+      panelProvider.setSwitchEngine({ mode: 'tokenSwap', switchTo: switchSpy } as any);
+      await panelProvider.handleCycleNextAccount();
+      expect(switchSpy).toHaveBeenCalledWith(c.id);
+      expect(switchSpy).not.toHaveBeenCalledWith(b.id);
+      expect(a.id).not.toBe(c.id);
+    });
+
     it('the message handler accepts dismissSuggestion', async () => {
       await setup();
       await panelProvider.push();

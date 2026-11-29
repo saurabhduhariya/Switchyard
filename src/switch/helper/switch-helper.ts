@@ -14,6 +14,8 @@ import {
   writeKeychainToken,
 } from '../../platform/keychain';
 import { SwitchJob, SwitchResultFile } from '../job';
+import { LOG_REDACTION } from '../../util/logger';
+import { redact } from '../../util/redact';
 
 export interface WaitForExitOptions {
   timeoutMs?: number;
@@ -64,7 +66,7 @@ function appendHelperLog(logFile: string | undefined, level: 'INFO' | 'WARN' | '
         fs.truncateSync(logFile, 0);
       }
     } catch {}
-    fs.appendFileSync(logFile, `${new Date().toISOString()} [${level}] ${message}\n`, {
+    fs.appendFileSync(logFile, `${new Date().toISOString()} [${level}] ${redact(message, LOG_REDACTION)}\n`, {
       mode: 0o600,
     });
   } catch {}
@@ -94,9 +96,9 @@ export async function runHelper(jobPathArg?: string): Promise<SwitchResultFile> 
   const log = (level: 'INFO' | 'WARN' | 'ERROR', message: string) => {
     appendHelperLog(job.logFile, level, message);
     if (level === 'ERROR') {
-      console.error(message);
+      console.error(redact(message, LOG_REDACTION));
     } else if (level === 'WARN') {
-      console.warn(message);
+      console.warn(redact(message, LOG_REDACTION));
     }
   };
 

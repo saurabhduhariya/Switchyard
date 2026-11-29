@@ -39,6 +39,31 @@ describe('util/redact', () => {
     const raw = 'Contact user@example.com for assistance';
     expect(redact(raw, { redactEmail: true })).toBe('Contact u***@example.com for assistance');
   });
+
+  const CSRF = '1b4e28ba-2fa1-11d2-883f-0016d3cca427';
+
+  it.each([
+    [`x-codeium-csrf-token: ${CSRF}`, 'x-codeium-csrf-token: ***'],
+    [`X-Codeium-Csrf-Token:${CSRF}\r\nContent-Type: application/json`, 'X-Codeium-Csrf-Token:***\r\nContent-Type: application/json'],
+    [`agy --hub --csrf_token=${CSRF} --hub-port=1`, 'agy --hub --csrf_token=*** --hub-port=1'],
+    [`agy --hub --csrf_token ${CSRF} --hub-port=1`, 'agy --hub --csrf_token *** --hub-port=1'],
+    [`{"httpPort":41737,"csrfToken":"${CSRF}","pid":5}`, '{"httpPort":41737,"csrfToken":"***","pid":5}'],
+    [`csrf_token=abc123notauuid`, 'csrf_token=***'],
+  ])('masks the agy hub CSRF token in %s', (input, expected) => {
+    expect(redact(input)).toBe(expected);
+  });
+
+  it('masks bare UUIDs but keeps the first 4 characters', () => {
+    expect(redact(`session ${CSRF} done`)).toBe('session [uuid:1b4e] done');
+    expect(redact(CSRF.toUpperCase())).toBe('[uuid:1B4E]');
+  });
+
+  it('leaves short ids, ports and paths alone', () => {
+    const raw =
+      'account 883cad5993abc34e fingerprint=2b2a71e725b1 port 34317 pid=126663 capture-1795970361423-12f9d182 ' +
+      'hub_41737.json --hub-port=32805';
+    expect(redact(raw, { redactEmail: true })).toBe(raw);
+  });
 });
 
 describe('util/logger', () => {
@@ -58,6 +83,26 @@ describe('util/logger', () => {
 
     expect(channel.lines[1]).toContain('[ERROR]');
     expect(channel.lines[1]).not.toContain('ya29.secretErrorToken');
+  });
+
+  it('masks emails and CSRF tokens in every kind of argument', () => {
+    const channel = new MemoryOutputChannel();
+    const logger = new Logger(channel);
+    const csrf = '1b4e28ba-2fa1-11d2-883f-0016d3cca427';
+
+    logger.info('Detected active account switched to: jane.doe@example.com');
+    logger.warn('Request failed:', new Error(`ECONNRESET talking to hub with token ${csrf}`));
+    logger.debug('endpoint', { port: 41737, csrfToken: csrf, owner: 'jane.doe@example.com' });
+    logger.debug('symbol arg', Symbol('jane.doe@example.com'));
+
+    const all = channel.lines.join('\n');
+    expect(all).not.toContain('jane.doe@example.com');
+    expect(all).not.toContain(csrf);
+    expect(channel.lines[0]).toContain('j***@example.com');
+    expect(channel.lines[1]).toContain('[uuid:1b4e]');
+    expect(channel.lines[2]).toContain('"csrfToken":"***"');
+    expect(channel.lines[2]).toContain('"port":41737');
+    expect(channel.lines[3]).toContain('j***@example.com');
   });
 
   it('passes lint-style test: logger never leaks raw snapshot object tokens', () => {

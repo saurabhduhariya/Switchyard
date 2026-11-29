@@ -214,6 +214,9 @@ describe('switch/helper/switch-helper', () => {
       expect(result.ok).toBe(true);
       expect(fs.existsSync(logFile)).toBe(true);
       const logContent = fs.readFileSync(logFile, 'utf8');
+      // The helper log is redacted like the Output channel: no full email address.
+      expect(logContent).not.toContain('logged@example.com');
+      expect(logContent).toContain('target=l***@example.com');
       expect(logContent).toMatch(/Helper started/);
       expect(logContent).toMatch(/Token swap completed successfully/);
       expect(logContent).toMatch(/Wrote resultFile ok=true/);

@@ -277,8 +277,9 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     const quotaError =
       this.quotaError && this.quotaError.accountId === activeId ? this.quotaError : undefined;
 
+    // Pass the accounts with pins, so the hint ranks them exactly like Ctrl+Alt+S and the tooltip.
     const suggestion = config.get<boolean>('suggestBestAccount', true)
-      ? this.computeSuggestion(rawAccounts, activeId)
+      ? this.computeSuggestion(accounts, activeId)
       : undefined;
 
     let addAccountGuide: AddAccountGuideState | undefined;

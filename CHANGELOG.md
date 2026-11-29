@@ -14,7 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stopping the `agy` hub inside WSL**: the cleanup command run in a WSL distro matched its own shell, so `pkill` killed that shell and the cached `hub_*.json` and `user_status.json` files were not removed.
 - **"Save account?" prompt kept coming back**: when you were signed in with an account Switchyard had not saved, the "Save to Switchyard?" notification and the panel's "Save …?" bar reappeared every few seconds. Now the notification appears once per account per session, and a dismissed panel bar stays dismissed. **Ignore** is remembered, also after a restart; to save that account later, use **Switchyard: Add Account**. Saving it clears the Ignore.
 
+- **Quota hint and `Ctrl+Alt+S` could name different accounts**: the "running low" hint, **Cycle to Next Best Account** and the status bar tooltip's **Switch to** links each ranked saved accounts their own way, and the hint ignored pins. They now share one ranking, so the hint always names the account `Ctrl+Alt+S` switches to and the tooltip lists first.
+- **Emails and the hub's CSRF token in logs**: email addresses were written in full to the Output channel and the switch helper's log, and the local `agy` hub's CSRF token was not masked. Emails are now shortened (`j***@example.com`), and CSRF tokens and UUIDs are removed.
+
 ### Changed
+- **How the next account is picked**: when the signed-in account is low, an account that covers more of its low buckets now comes first, even ahead of a pinned account that covers fewer. Otherwise pinned accounts with quota left still come first. A pinned account now also wins a tie in the quota hint.
 - **One definition of "low" quota**: the panel, the status bar, the quota hint and account cycling used different limits (10%, 15%, 25% and 30%). They now share one rule:
   - **10% or less** is low: red bar and "Low" chip in the panel, amber status bar background with a warning icon in its tooltip, and the level that triggers the quota hint and reset notifications. The status bar used to warn from 15%.
   - **Above 10% up to 25%** is amber in the panel. It used to be amber up to 30%.

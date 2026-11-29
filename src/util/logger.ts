@@ -1,4 +1,7 @@
-import { redact } from './redact';
+import { redact, type RedactOptions } from './redact';
+
+/** Everything written to the Output channel is redacted, emails included. */
+export const LOG_REDACTION: RedactOptions = { redactEmail: true };
 
 export interface OutputChannelLike {
   appendLine(value: string): void;
@@ -28,23 +31,21 @@ export class Logger {
     this.log('DEBUG', args);
   }
 
+  private static stringify(arg: unknown): string {
+    if (typeof arg === 'string') return arg;
+    if (arg instanceof Error) return arg.stack || arg.message;
+    try {
+      const json = JSON.stringify(arg);
+      if (json !== undefined) return json;
+    } catch {
+      // circular or BigInt: fall through
+    }
+    return String(arg);
+  }
+
   private log(level: string, args: unknown[]): void {
     const timestamp = new Date().toISOString();
-    const formatted = args
-      .map((arg) => {
-        if (typeof arg === 'string') {
-          return redact(arg);
-        }
-        if (arg instanceof Error) {
-          return redact(arg.stack || arg.message);
-        }
-        try {
-          return redact(JSON.stringify(arg));
-        } catch {
-          return String(arg);
-        }
-      })
-      .join(' ');
+    const formatted = args.map((arg) => redact(Logger.stringify(arg), LOG_REDACTION)).join(' ');
 
     const line = `${timestamp} ${this.prefix} [${level}] ${formatted}`;
 
