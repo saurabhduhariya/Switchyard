@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+Status bar quota display and keyboard shortcuts. Switching, sign-in and quota reading work as in 0.5.0.
+
 ### Added
 - **Status bar quota item**: a second item next to the account name shows the signed-in account's quota. Its look is set by the new setting `switchyard.statusBarMode` (also in Settings under **Status bar**):
   - `quota` (default): `Gem 42% · Cld 80%`.
