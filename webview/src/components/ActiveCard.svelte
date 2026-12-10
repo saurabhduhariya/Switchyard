@@ -6,9 +6,9 @@
   import OverflowMenu, { type MenuItem } from './OverflowMenu.svelte';
   import Icon from './Icon.svelte';
   import { accountDisplayName } from '../../../src/shared/accountName';
-  import { formatCompactAge } from '../lib/formatQuota';
+  import { describeQuotaFreshness } from '../lib/formatQuota';
   import { postToHost } from '../lib/vscode';
-  import { getMode, getQuotaError, getTrend, isRefreshing, startRefresh } from '../stores/app.svelte';
+  import { getMode, getQuotaError, getTrend, isQuotaRefreshFailing, isRefreshing, startRefresh } from '../stores/app.svelte';
   import { shortTierName } from '../lib/tier';
   import { shouldEstimate } from '../../../src/shared/quotaEstimate';
 
@@ -28,7 +28,18 @@
 
   let username = $derived(accountDisplayName(account, hideEmail));
   let tierName = $derived(account.plan || account.quota?.tierName || 'Antigravity Quota');
-  let age = $derived(account.quota ? formatCompactAge(account.quota.updatedAt, true) : 'Live');
+  // "Live" only for a fresh live read; otherwise how old it is and why (database fallback, failing
+  // reads). Re-evaluated every 15 s so it moves from "Live" to "Updated 3m ago" if reads stop.
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 15_000);
+    return () => clearInterval(timer);
+  });
+  let freshness = $derived(describeQuotaFreshness(account.quota, {
+    isActive: true,
+    readFailing: isQuotaRefreshFailing(),
+    now: Math.max(now, Date.now()),
+  }));
 
   function startRename() {
     renameValue = account.label ?? '';
@@ -128,7 +139,7 @@
           {/if}
           <span class="meta-item" title="Tier: {tierName}">{shortTierName(tierName)}</span>
           <span class="sep" aria-hidden="true">·</span>
-          <span class="meta-item" title="Last updated">{age}</span>
+          <span class="meta-item freshness" class:warn={freshness.warn} title={freshness.detail}>{freshness.text}</span>
         </div>
       {/if}
     </div>
@@ -205,6 +216,10 @@
   .meta-item {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .freshness.warn {
+    color: var(--vscode-editorWarning-foreground, #cca700);
   }
 
   .sep {

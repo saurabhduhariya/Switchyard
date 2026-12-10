@@ -36,6 +36,7 @@ let captureSession = $state<CaptureSessionState | undefined>(undefined);
 let suggestion = $state<SwitchSuggestion | undefined>(undefined);
 let trends = $state<Record<string, QuotaTrend>>({});
 let quotaError = $state<QuotaErrorState | undefined>(undefined);
+let quotaRefreshFailing = $state(false);
 
 // Compact view is a per-user display preference, kept in the webview's own state.
 // Defaults to compact (inactive accounts as one short row with two bars); a saved
@@ -165,6 +166,10 @@ export function getQuotaError(): QuotaErrorState | undefined {
   return quotaError;
 }
 
+export function isQuotaRefreshFailing(): boolean {
+  return quotaRefreshFailing;
+}
+
 export function getSuggestion(): SwitchSuggestion | undefined {
   return suggestion;
 }
@@ -217,6 +222,7 @@ export function handleMessage(data: ToWebview): void {
       suggestion = data.suggestion;
       trends = data.trends ?? {};
       quotaError = data.quotaError;
+      quotaRefreshFailing = data.quotaRefreshFailing ?? false;
       finishRefresh();
       busy = false;
       busyMessage = '';

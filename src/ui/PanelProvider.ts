@@ -33,6 +33,7 @@ import type {
   ToWebview,
 } from '../shared/messages';
 import { Logger } from '../util/logger';
+import { Mutex } from '../util/mutex';
 import { StatusBar } from './StatusBar';
 import { SwitchEngine } from '../switch/SwitchEngine';
 import { describeQuotaError, QuotaCollector } from '../quota/QuotaCollector';
@@ -64,6 +65,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   /** Set once reading the signed-in account's quota keeps failing (or the user asked for a retry). */
   private quotaError?: QuotaErrorState;
   private quotaFailures = 0;
+  private readonly quotaReadMutex = new Mutex();
   private quotaAccountId?: string;
   private quotaTimer?: NodeJS.Timeout;
   private captureManager?: CaptureManager;
@@ -277,6 +279,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
 
     const quotaError =
       this.quotaError && this.quotaError.accountId === activeId ? this.quotaError : undefined;
+    const quotaRefreshFailing = this.quotaAccountId === activeId && this.quotaFailures > 0;
 
     // Pass the accounts with pins, so the hint ranks them exactly like Ctrl+Alt+S and the tooltip.
     const suggestion = config.get<boolean>('suggestBestAccount', true)
@@ -322,6 +325,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       suggestion,
       trends: Object.keys(trends).length > 0 ? trends : undefined,
       quotaError,
+      quotaRefreshFailing,
       captureSession: captureSession ? {
         state: captureSession.state,
         detectedEmail: captureSession.detectedEmail,
@@ -347,6 +351,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       burnRates,
       pacing,
       quotaError,
+      quotaRefreshFailing,
     });
     void vscode.commands.executeCommand('setContext', 'switchyard.hasAccounts', accounts.length > 0);
   }
@@ -614,20 +619,18 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   }
 
   private quotaErrorSignature(): string {
-    return this.quotaError ? `${this.quotaError.accountId}:${this.quotaError.kind}` : '';
+    return `${this.quotaAccountId}:${this.quotaFailures > 0}:${this.quotaError?.kind ?? ''}`;
   }
 
   /** Stores a fresh reading and, when it was accepted, adds it to the account's quota history. */
-  private async saveQuota(accountId: string, quota: AccountQuotaSummary): Promise<void> {
-    await this.store.updateQuota(accountId, quota);
-    // Only live reads are history: the database fallback can hold old numbers. The store may also
-    // have refused the reading (wrong plan), so check that it is the one that was kept.
-    if (quota.source !== 'live') return;
-    const saved = await this.store.get(accountId);
-    if (saved?.quota?.updatedAt === quota.updatedAt) {
+  private async saveQuota(accountId: string, quota: AccountQuotaSummary): Promise<boolean> {
+    const saved = await this.store.updateQuota(accountId, quota);
+    // The database fallback can hold old numbers.
+    if (saved && quota.source === 'live') {
       await this.history.record(accountId, quota);
       await this.burnAnalyzer.record(accountId, quota);
     }
+    return saved;
   }
 
   /**
@@ -636,6 +639,11 @@ export class PanelProvider implements vscode.WebviewViewProvider {
    * it is only shown after a second failure, or straight away when the user pressed Retry.
    */
   private async readQuota(accountId: string, userRequested: boolean): Promise<boolean> {
+    return this.quotaReadMutex.runExclusive(() => this.readActiveQuota(accountId, userRequested));
+  }
+
+  private async readActiveQuota(accountId: string, userRequested: boolean): Promise<boolean> {
+    if ((await this.store.activeId()) !== accountId) return false;
     if (this.quotaAccountId !== accountId) {
       this.quotaAccountId = accountId;
       this.quotaFailures = 0;
@@ -645,13 +653,14 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     let error = describeQuotaError('no-data');
     try {
       const result = await this.quotaCollector.getQuotaResult(this.detector?.databasePath);
-      if (result.quota) {
-        await this.saveQuota(accountId, result.quota);
+      if ((await this.store.activeId()) !== accountId) return false;
+      if (result.quota && await this.saveQuota(accountId, result.quota)) {
         this.quotaFailures = 0;
         this.quotaError = undefined;
         return true;
       }
       if (result.error) error = result.error;
+      else if (result.quota) error = describeQuotaError('request-failed');
     } catch (err) {
       this.logger.debug('Quota read failed:', err);
       error = describeQuotaError('request-failed');

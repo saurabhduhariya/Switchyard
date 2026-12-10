@@ -196,6 +196,16 @@ describe('statusBarModel', () => {
     expect(warnRes.quotaItem.text).toBe('$(pulse) Gem 10% · Cld 90%');
     expect(warnRes.tooltipMarkdown).toContain('$(warning)');
 
+    // The tooltip says how fresh the numbers are, worded like the active card.
+    expect(warnRes.tooltipMarkdown).toContain('$(history) _Live_');
+    const fromDb = buildStatusBarPresentation(
+      [{ ...PRO_ACTIVE, quota: { ...makeQuota({ gw: 80, g5: 50, cw: 90, c5: 90 }), source: 'vscdb', updatedAt: NOW - 7 * 60_000 } }],
+      'acc-1',
+      false,
+      { now: NOW }
+    );
+    expect(fromDb.tooltipMarkdown).toContain('$(history) _Updated 7m ago \\(from IDE database\\)_');
+
     // 11% is amber in the panel but not low, so the status bar stays plain.
     const amberAcc: AccountMeta = {
       ...PRO_ACTIVE,

@@ -5,10 +5,10 @@
   import OverflowMenu, { type MenuItem } from './OverflowMenu.svelte';
   import Icon from './Icon.svelte';
   import { accountDisplayName } from '../../../src/shared/accountName';
-  import { formatCompactAge } from '../lib/formatQuota';
+  import { describeQuotaFreshness } from '../lib/formatQuota';
   import { postToHost } from '../lib/vscode';
   import { getMode, getTrend, isCompactView } from '../stores/app.svelte';
-  import { isStale, shortTierName } from '../lib/tier';
+  import { shortTierName } from '../lib/tier';
 
   interface Props {
     account: AccountMeta;
@@ -29,9 +29,15 @@
   // Spoken name for the card and Switch button; never the email when it is hidden.
   let spokenName = $derived(hideEmail ? username : account.email);
   let tierName = $derived(account.plan || account.quota?.tierName || 'Antigravity Quota');
-  let age = $derived(formatCompactAge(account.quota?.updatedAt || account.lastUsedAt || account.addedAt));
   // Accounts that are not signed in are not refreshed live, so old numbers may be wrong.
-  let stale = $derived(isStale(account.quota?.updatedAt));
+  // Re-evaluated every 30 s so "Checked 5m ago" keeps counting.
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 30_000);
+    return () => clearInterval(timer);
+  });
+  let freshness = $derived(describeQuotaFreshness(account.quota, { isActive: false, now }));
+  let stale = $derived(freshness.stale);
 
   function handleSwitch() {
     if (disabled) return;
@@ -155,15 +161,9 @@
         <div class="meta">
           <span class="meta-item" title="Tier: {tierName}">{shortTierName(tierName)}</span>
           <span class="sep" aria-hidden="true">·</span>
-          <span
-            class="meta-item age"
-            class:stale
-            title={stale
-              ? `Quota checked ${age}. It may be out of date; switch to this account to refresh it.`
-              : `Quota checked ${age}`}
-          >
+          <span class="meta-item age" class:stale title={freshness.detail}>
             {#if stale}<Icon name="warning-clock" size={10} />{/if}
-            <span>{age}</span>
+            <span>{freshness.text}</span>
           </span>
         </div>
       {/if}

@@ -929,6 +929,27 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect((panelProvider as any).history.get(a.id)).toHaveLength(0);
     });
 
+    it('marks a retained live reading as refresh failing when a fallback is rejected', async () => {
+      const { a } = await setup();
+      const reading = live(70);
+      reading.gemini.fiveHour = { remainingPercent: 55 };
+      await store.updateQuota(a.id, reading);
+      collector().getQuotaResult = vi.fn(async () => ({ quota: { ...live(50), source: 'vscdb' } }));
+
+      await panelProvider.refreshActiveQuota();
+
+      expect(lastState().quotaRefreshFailing).toBe(true);
+      expect(lastState().quotaError).toBeUndefined();
+      expect((await store.get(a.id))?.quota).toEqual(reading);
+
+      await (panelProvider as any).handleRefreshQuota(a.id);
+      expect(lastState().quotaError?.kind).toBe('request-failed');
+      collector().getQuotaResult = vi.fn(async () => ({ quota: live(65) }));
+      await panelProvider.refreshActiveQuota();
+      expect(lastState().quotaRefreshFailing).toBe(false);
+      expect(lastState().quotaError).toBeUndefined();
+    });
+
     it('pushes a trend once there is enough history, and drops it when the account is removed', async () => {
       const { a, b } = await setup();
       const now = Date.now();

@@ -2,6 +2,7 @@ import { rankCarouselCandidates } from './accountCarousel';
 import { accountDisplayName } from './accountName';
 import {
   compactTierBadge,
+  describeQuotaFreshness,
   formatDelayShort,
   formatPacingBucketLabel,
   formatPercentShort,
@@ -59,6 +60,7 @@ export interface StatusBarBuildOptions {
   burnRates?: Record<string, AccountBurnRates>;
   pacing?: PacingAdvisory;
   quotaError?: QuotaErrorState;
+  quotaRefreshFailing?: boolean;
   now?: number;
 }
 
@@ -283,6 +285,7 @@ function buildActiveTooltip(
   burnRates: AccountBurnRates | undefined,
   pacing: PacingAdvisory | undefined,
   quotaError: QuotaErrorState | undefined,
+  quotaRefreshFailing: boolean | undefined,
   now: number
 ): string {
   const sections: string[] = [];
@@ -343,9 +346,13 @@ function buildActiveTooltip(
     }
 
     sections.push(rows.join('\n'));
-  } else {
-    sections.push('_No quota readings yet._');
   }
+  const freshness = describeQuotaFreshness(active.quota, {
+    isActive: true,
+    readFailing: quotaRefreshFailing || quotaError?.accountId === active.id,
+    now,
+  });
+  sections.push(`$(history) _${escapeMarkdown(freshness.text)}_`);
 
   if (pacing) {
     const label = formatPacingBucketLabel(pacing.bucket);
@@ -444,6 +451,7 @@ export function buildStatusBarPresentation(
     burnRates,
     options.pacing,
     options.quotaError,
+    options.quotaRefreshFailing,
     now
   );
 

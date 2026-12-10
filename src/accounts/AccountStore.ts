@@ -186,9 +186,9 @@ export class AccountStore {
   }
 
   /**
-   * Updates an account's quota summary.
+   * Updates an account's quota summary and reports whether the reading was accepted.
    */
-  async updateQuota(id: string, quota: AccountQuotaSummary): Promise<void> {
+  async updateQuota(id: string, quota: AccountQuotaSummary): Promise<boolean> {
     return this.mutex.runExclusive(async () => {
       const accounts = this.state.get<AccountMeta[]>(ACCOUNTS_STATE_KEY, []);
       const idx = accounts.findIndex((a) => a.id === id);
@@ -196,15 +196,17 @@ export class AccountStore {
       if (idx !== -1 && existing) {
         // Guard against degraded DB fallback overwriting a valid live quota with 5h buckets
         if (quota.source === 'vscdb' && existing.quota?.source === 'live' && existing.quota.gemini?.fiveHour) {
-          return;
+          return false;
         }
         // Guard against cross-account contamination across plans (Starter, Pro, Ultra, etc.)
         if (existing.plan && !isPlanTierCompatible(existing.plan, quota)) {
-          return;
+          return false;
         }
         accounts[idx] = { ...existing, quota };
         await this.state.update(ACCOUNTS_STATE_KEY, accounts);
+        return true;
       }
+      return false;
     });
   }
 

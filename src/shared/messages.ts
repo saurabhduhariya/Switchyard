@@ -162,6 +162,8 @@ export type ToWebview =
       trends?: Record<string, QuotaTrend>;
       /** Set when the signed-in account's quota could not be read. */
       quotaError?: QuotaErrorState;
+      /** The latest refresh failed to produce usable numbers for the signed-in account. */
+      quotaRefreshFailing?: boolean;
       unsupported?: {
         reason: string;
         version?: string;
