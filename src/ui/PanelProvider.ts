@@ -5,6 +5,7 @@ import { AuthDetector } from '../accounts/AuthDetector';
 import { createAccountId, Snapshot } from '../accounts/types';
 import { CaptureManager } from '../capture/CaptureManager';
 import { CAPTURE_DETECTED_TTL_MS } from '../constants';
+import { normalizeBackupRetention } from '../db/backup';
 import { selectNextCarouselAccount } from '../shared/accountCarousel';
 import { suggestBestAccount } from '../shared/quotaSuggest';
 
@@ -258,7 +259,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     const mode = config.get<'profile' | 'tokenSwap'>('mode', 'tokenSwap');
     const addAccountMethod = config.get<'sideWindow' | 'signOutRestart'>('addAccountMethod', 'sideWindow');
     const confirmBeforeSwitch = config.get<boolean>('confirmBeforeSwitch', true);
-    const backupRetention = config.get<number>('backupRetention', 5);
+    const backupRetention = normalizeBackupRetention(config.get('backupRetention'));
 
     const pinnedIds = this.getPinnedIds();
     const accounts = rawAccounts.map((acc) => ({

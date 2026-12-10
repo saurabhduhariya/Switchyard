@@ -11,6 +11,11 @@ export interface SwitchJob {
   clearKeychain?: boolean;
   deleteKeys?: string[];
   backupDir: string;
+  /**
+   * `switchyard.backupRetention`: after a successful run the helper keeps only this many backups.
+   * Missing (job written by an older version) means do not prune.
+   */
+  keepBackups?: number;
   relaunch: {
     exe: string;
     args: string[];

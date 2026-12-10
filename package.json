@@ -174,8 +174,11 @@
         },
         "switchyard.backupRetention": {
           "type": "number",
+          "scope": "machine",
           "default": 5,
-          "description": "Number of state.vscdb backups to retain."
+          "minimum": 1,
+          "maximum": 20,
+          "description": "How many Switchyard database backups to keep. Older backups are removed after successful token swaps and sign-outs, and during normal IDE startup."
         },
         "switchyard.maskEmails": {
           "type": "boolean",

@@ -222,6 +222,94 @@ describe('switch/helper/switch-helper', () => {
       expect(logContent).toMatch(/Wrote resultFile ok=true/);
     });
 
+    describe('backup retention (switchyard.backupRetention)', () => {
+      /** An old backup folder like createBackup makes, `ageMs` before now. */
+      const oldBackup = (name: string, ageMs: number) => {
+        const dir = path.join(backupDir, name);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'state.vscdb'), 'old');
+        fs.writeFileSync(
+          path.join(dir, 'meta.json'),
+          JSON.stringify({ id: name, timestamp: Date.now() - ageMs, sourceDb: dbPath, files: ['state.vscdb'] })
+        );
+        return dir;
+      };
+      const backupNames = () => fs.readdirSync(backupDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+
+      async function runJob(extra: Partial<SwitchJob>, targetFingerprint?: string) {
+        await writeKeys(dbPath, { [KEYS.oauth]: 'before' });
+        const targetAuth = 'after-token';
+        const jobPath = path.join(tmpDir, `retention-${Math.random().toString(16).slice(2)}.json`);
+        const logFile = path.join(tmpDir, 'logs', 'switch-helper.log');
+        const job: SwitchJob = {
+          version: 1,
+          parentPid: 0,
+          dbPath,
+          targetEmail: 'retention@example.com',
+          targetFingerprint:
+            targetFingerprint ?? crypto.createHash('sha256').update(targetAuth).digest('hex').slice(0, 12),
+          values: { [KEYS.oauth]: targetAuth },
+          backupDir,
+          relaunch: { exe: '', args: [] },
+          resultFile: path.join(tmpDir, 'retention-result.json'),
+          logFile,
+          ...extra,
+        };
+        fs.writeFileSync(jobPath, JSON.stringify(job), { mode: 0o600 });
+        const result = await runHelper(jobPath);
+        const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+        return { result, log };
+      }
+
+      it('keeps only the newest N after a successful switch, including the one it just made', async () => {
+        const kept = oldBackup('2026-11-04T10-00-00.000Z', 1 * 3_600_000);
+        oldBackup('2026-11-03T10-00-00.000Z', 2 * 3_600_000);
+        oldBackup('2026-11-02T10-00-00.000Z', 3 * 3_600_000);
+        oldBackup('2026-11-01T10-00-00.000Z', 4 * 3_600_000);
+
+        const { result, log } = await runJob({ keepBackups: 2 });
+
+        expect(result.ok).toBe(true);
+        const names = backupNames();
+        expect(names).toHaveLength(2);
+        expect(names).toContain(path.basename(kept));
+        expect(names.some((n) => !n.startsWith('2026-11-0'))).toBe(true); // the new backup
+        expect(log).toContain('Removed 3 old backup(s), keeping 2');
+      });
+
+      it('deletes nothing when the switch fails, so the rollback backup survives', async () => {
+        for (let i = 1; i <= 4; i++) oldBackup(`2026-11-0${i}T10-00-00.000Z`, i * 3_600_000);
+
+        const { result } = await runJob({ keepBackups: 1 }, 'not-the-right-fingerprint');
+
+        expect(result.ok).toBe(false);
+        expect(backupNames()).toHaveLength(5); // 4 old + the one made for this switch
+        const db = await readKeys(dbPath, [KEYS.oauth]);
+        expect(db[KEYS.oauth]).toBe('before'); // rolled back
+      });
+
+      it('deletes nothing for a job from an older version without keepBackups', async () => {
+        for (let i = 1; i <= 4; i++) oldBackup(`2026-11-0${i}T10-00-00.000Z`, i * 3_600_000);
+        const { result } = await runJob({});
+        expect(result.ok).toBe(true);
+        expect(backupNames()).toHaveLength(5);
+      });
+
+      it('never deletes the backup it just made, even if an old one claims a newer time', async () => {
+        const future = oldBackup('2026-12-31T10-00-00.000Z', -24 * 3_600_000); // clock skew
+        oldBackup('2026-11-01T10-00-00.000Z', 3_600_000);
+
+        const { result } = await runJob({ keepBackups: 1 });
+
+        expect(result.ok).toBe(true);
+        const names = backupNames();
+        expect(names).not.toContain(path.basename(future));
+        expect(names).toHaveLength(1);
+        expect(names).not.toContain('2026-11-01T10-00-00.000Z');
+      });
+    });
+
     it('handles non-existent job file gracefully', async () => {
       const result = await runHelper('/non/existent/path/job.json');
       expect(result.ok).toBe(false);

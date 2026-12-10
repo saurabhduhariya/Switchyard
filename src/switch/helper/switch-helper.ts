@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fingerprint } from '../../accounts/identity';
 import { KEYS } from '../../constants';
-import { createBackup, restoreBackup } from '../../db/backup';
+import { createBackup, normalizeBackupRetention, pruneBackups, restoreBackup } from '../../db/backup';
 import { deleteKeys, readKeys, writeKeys } from '../../db/StateDb';
 import { killAgyHubDaemon } from '../../platform/agyDaemon';
 import { isProcessAlive } from '../../platform/ide';
@@ -228,6 +228,20 @@ export async function runHelper(jobPathArg?: string): Promise<SwitchResultFile> 
     result.ok = true;
     result.switchedAt = Date.now();
     log('INFO', 'Token swap completed successfully');
+
+    // Only after success: a failed run still needs its backup for the rollback below.
+    // A pruning problem must never turn a good switch into a failed one, so it has its own try.
+    if (job.keepBackups !== undefined && job.backupDir && backupInfo) {
+      try {
+        const keep = normalizeBackupRetention(job.keepBackups);
+        const removed = await pruneBackups(job.backupDir, keep);
+        if (removed.length > 0) {
+          log('INFO', `Removed ${removed.length} old backup(s), keeping ${keep}`);
+        }
+      } catch (pruneErr) {
+        log('WARN', `Could not remove old backups: ${pruneErr instanceof Error ? pruneErr.message : String(pruneErr)}`);
+      }
+    }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     log('ERROR', `Switchyard Helper Error: ${msg}`);

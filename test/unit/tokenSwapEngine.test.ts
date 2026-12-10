@@ -317,6 +317,42 @@ describe('switch/TokenSwapEngine', () => {
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('workbench.action.quit');
   });
 
+  it.each([
+    [undefined, 5],
+    [3, 3],
+    [999, 20],
+    [0, 1],
+    ['abc', 5],
+  ])('passes switchyard.backupRetention %j to the helper job as keepBackups %i', async (setting, expected) => {
+    vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+      get: vi.fn((key: string, defaultVal: any) =>
+        key === 'backupRetention' && setting !== undefined ? setting : defaultVal
+      ),
+    } as any);
+    await memento.update('switchyard.accounts', [
+      { id: 'acc-target', email: 'target@example.com', addedAt: Date.now(), fingerprint: '4444' },
+    ]);
+    await store.saveSnapshot('acc-target', { values: { [KEYS.oauth]: 'secret-token' }, capturedAt: Date.now() });
+    vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce('Switch and Restart' as any);
+    let spawnedArgs: string[] = [];
+    const engine = new TokenSwapEngine({
+      store,
+      logger,
+      globalStorageUri: { fsPath: tmpDir } as any,
+      memento,
+      dbPath,
+      spawner: vi.fn((_cmd: string, args: string[]) => {
+        spawnedArgs = args;
+        return { pid: 1, unref: vi.fn() } as unknown as ChildProcess;
+      }) as any,
+      executableFinder: () => '/mock/antigravity-ide',
+    });
+
+    expect((await engine.switchTo('acc-target')).ok).toBe(true);
+    const job = JSON.parse(fs.readFileSync(spawnedArgs[1]!, 'utf8'));
+    expect(job.keepBackups).toBe(expected);
+  });
+
   it('signOutAndRestart builds a job with deleteKeys, stores addingAccount in memento, and quits IDE to restart', async () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
       get: vi.fn((_key: string, defaultVal: any) => defaultVal),

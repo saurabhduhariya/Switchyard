@@ -11,7 +11,8 @@ import { parseSnapshot } from '../accounts/identity';
 import { AccountStore, MementoLike } from '../accounts/AccountStore';
 import { findStateDb, getBackupsDir } from '../platform/paths';
 import { getWslDistrosOnWindows, isWsl, resolveWslContextFromVscode } from '../platform/wsl';
-import { CAPTURE_SESSION_STATE_KEY, KEYS } from '../constants';
+import { BACKUP_RETENTION, CAPTURE_SESSION_STATE_KEY, KEYS } from '../constants';
+import { normalizeBackupRetention } from '../db/backup';
 import { Logger } from '../util/logger';
 import { SwitchJob } from './job';
 import { SignOutAndRestartOptions, SwitchEngine, SwitchOptions, SwitchResult } from './SwitchEngine';
@@ -450,6 +451,9 @@ export class TokenSwapEngine implements SwitchEngine {
       parentPid: getMainProcessPid(), // Use Electron Main Process PID, not Extension Host PID
       dbPath: params.resolvedDb,
       backupDir: params.backupDir,
+      keepBackups: normalizeBackupRetention(
+        vscode.workspace.getConfiguration('switchyard').get<number>('backupRetention', BACKUP_RETENTION.default)
+      ),
       resultFile,
       logFile,
       ...(wslCtx.wslDistro ? { wslDistro: wslCtx.wslDistro } : {}),
