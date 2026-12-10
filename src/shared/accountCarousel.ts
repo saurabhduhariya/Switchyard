@@ -80,7 +80,7 @@ function rankOne(account: AccountMeta, lowBuckets: BucketReading[], now: number)
 
 /**
  * The one ranking of saved accounts (excluding `activeId`). Used by the quota hint, the
- * "Cycle to Next Best Account" command and the status bar "Switch to" links, so they always agree.
+ * "Switch to Next Account" command and the status bar "Switch to" links, so they always agree.
  *
  * Order, first difference wins:
  * 1. Covers more of the signed-in account's low buckets.
@@ -130,7 +130,7 @@ export function rankCarouselCandidates(
   return rankAccounts(accounts, activeId, now).map((r) => r.account);
 }
 
-/** The account "Cycle to Next Best Account" switches to: the first in `rankAccounts` order. */
+/** The account "Switch to Next Account" switches to: the first in `rankAccounts` order. */
 export function selectNextCarouselAccount(
   accounts: AccountMeta[],
   activeId: string | undefined,

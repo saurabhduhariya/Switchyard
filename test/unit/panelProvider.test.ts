@@ -769,7 +769,9 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
         claudeGpt: { name: 'Claude + GPT', weekly: { remainingPercent: 80, resetTime: new Date(Date.now() + 3 * 86400000).toISOString() } },
       }) as any;
 
-    const setup = async () => {
+    const setup = async (config: Record<string, unknown> = { suggestBestAccount: true }) => {
+      // The note is off by default; these tests turn it on like a user would.
+      useConfig(config);
       const a = await store.upsertFromSnapshot({ values: { 'antigravityUnifiedStateSync.oauthToken': 'QUFB' }, capturedAt: 1 }, 'A');
       const b = await store.upsertFromSnapshot({ values: { 'antigravityUnifiedStateSync.oauthToken': 'QkJC' }, capturedAt: 2 }, 'B');
       await store.setActive(a.id);
@@ -795,7 +797,13 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect(lastState().suggestion).toBeUndefined();
     });
 
-    it('"Not now" hides it for this situation and it stays hidden after a restart', async () => {
+    it('is off by default, even when the active account is low', async () => {
+      await setup({});
+      await panelProvider.push();
+      expect(lastState().suggestion).toBeUndefined();
+    });
+
+    it('"Dismiss" hides it for this situation and it stays hidden after a restart', async () => {
       await setup();
       await panelProvider.push();
       const key = lastState().suggestion.key;
@@ -833,7 +841,7 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       const c = await store.upsertFromSnapshot({ values: { 'antigravityUnifiedStateSync.oauthToken': 'Q0ND' }, capturedAt: 3 }, 'C');
       await store.updateQuota(c.id, q(90)); // same numbers as B
       await state.update('switchyard.pinned', [c.id]);
-      useConfig({ confirmBeforeSwitch: false });
+      useConfig({ suggestBestAccount: true, confirmBeforeSwitch: false });
 
       await panelProvider.push();
       expect(lastState().suggestion.accountId).toBe(c.id); // pinned wins the tie (it used to be B by email)

@@ -49,7 +49,7 @@ const MOCK_ACCOUNTS: AccountMeta[] = [
     plan: 'Pro',
     addedAt: NOW - 30 * DAY,
     lastUsedAt: NOW - 2 * HOUR,
-    // Gemini weekly is low here so the dev preview shows the "running low" hint
+    // Gemini weekly is low here so the dev preview shows the "Quota on other accounts" note
     quota: mockQuota('Google AI Pro Quota', NOW - 5 * 60_000, [6, 100], [100, 100], true),
   },
   {
@@ -126,7 +126,7 @@ let currentStatusBarMode: StatusBarMode = 'quota';
 
 function sendState() {
   const s = SCENARIOS[currentScenario];
-  // Same logic the extension uses, so the dev preview shows the "running low" hint too
+  // Same logic the extension uses, so the dev preview shows the "Quota on other accounts" note too
   const suggestion = suggestBestAccount(s.accounts, currentActiveId);
   const trends: Record<string, NonNullable<ReturnType<typeof buildTrend>>> = {};
   for (const a of s.accounts) {

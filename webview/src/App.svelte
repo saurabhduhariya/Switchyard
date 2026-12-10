@@ -93,6 +93,7 @@
               <SuggestionBanner
                 suggestion={getSuggestion()!}
                 target={getAccounts().find((a) => a.id === getSuggestion()!.accountId)!}
+                hideEmail={getMaskEmails()}
                 disabled={isBusy()}
               />
             </li>

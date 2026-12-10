@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { TRUSTED_STATUS_BAR_COMMANDS } from '../../src/shared/statusBarModel';
 import type { StatusBarMode } from '../../src/shared/messages';
 import { checkWebviewSetting, WEBVIEW_SETTABLE } from '../../src/ui/webviewSettings';
+import { BACKUP_RETENTION } from '../../src/constants';
 
 interface Manifest {
   contributes: {
@@ -141,6 +142,45 @@ describe('settings the panel may change (F8)', () => {
       expect(props[`switchyard.${key}`], key).toBeDefined();
       expect(Object.keys(WEBVIEW_SETTABLE)).not.toContain(key);
     }
+  });
+});
+
+describe('Stage 1 settings and wording (E1, W2 to W4)', () => {
+  const props = manifest.contributes.configuration.properties as Record<string, Record<string, unknown>>;
+
+  it('limits backupRetention to the same range the code enforces', () => {
+    const p = props['switchyard.backupRetention']!;
+    expect([p.default, p.minimum, p.maximum]).toEqual([BACKUP_RETENTION.default, BACKUP_RETENTION.min, BACKUP_RETENTION.max]);
+    expect(p.scope).toBe('machine');
+  });
+
+  it('renames Cycle to Next Best Account but keeps its id and keybinding', () => {
+    const cmd = manifest.contributes.commands.find((c) => c.command === 'switchyard.cycleNextAccount');
+    expect(cmd?.title).toBe('Switchyard: Switch to Next Account');
+    const binding = manifest.contributes.keybindings?.find((b) => b.command === 'switchyard.cycleNextAccount');
+    expect([binding?.key, binding?.mac]).toEqual(['ctrl+alt+s', 'cmd+alt+s']);
+  });
+
+  it('turns the quota note off by default', () => {
+    expect(props['switchyard.suggestBestAccount']!.default).toBe(false);
+  });
+
+  it('no longer describes profile mode as side by side', () => {
+    const texts = [
+      String(props['switchyard.mode']!.description),
+      fs.readFileSync(path.join(root, 'README.md'), 'utf8'),
+      fs.readFileSync(path.join(root, 'webview/src/components/SettingsView.svelte'), 'utf8'),
+    ];
+    for (const t of texts) expect(t).not.toMatch(/side[- ]by[- ]side/i);
+    expect(String(props['switchyard.mode']!.description)).toContain('keep work and personal accounts apart');
+  });
+
+  it('has the README section on Google terms, with the forum links', () => {
+    const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+    const section = readme.slice(readme.indexOf("## Switching and Google's terms"), readme.indexOf('## Disclaimer'));
+    expect(section.length).toBeGreaterThan(100);
+    for (const id of ['174378', '201389', '191689', '200536']) expect(section).toContain(id);
+    expect(section).toContain('never switches accounts on its own');
   });
 });
 

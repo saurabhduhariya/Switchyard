@@ -30,7 +30,7 @@
 
   const modeOptions = [
     { value: 'tokenSwap', label: 'Token swap', hint: 'Same window, quick restart.' },
-    { value: 'profile', label: 'Profiles', hint: 'A separate window per account.' },
+    { value: 'profile', label: 'Profiles', hint: 'Its own window and settings per account, to keep work and personal apart.' },
   ] as const;
 
   const addOptions = [

@@ -16,7 +16,7 @@ function joinTexts(parts: string[]): string {
  *
  * - "Low" means `isLowQuota` (at or below LOW_QUOTA_PERCENT).
  * - The suggestion is always the first account in `rankAccounts` order, which is also the account
- *   "Cycle to Next Best Account" picks and the first "Switch to" link in the status bar tooltip.
+ *   "Switch to Next Account" picks and the first "Switch to" link in the status bar tooltip.
  * - It is only shown when that account covers at least one low bucket: the same bucket there is
  *   healthy (above WARN_QUOTA_PERCENT) and has more left. Starter accounts have no 5-hour window,
  *   so a low 5-hour bucket is never compared against them.

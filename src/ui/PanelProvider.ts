@@ -292,7 +292,8 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     const quotaRefreshFailing = this.quotaAccountId === activeId && this.quotaFailures > 0;
 
     // Pass the accounts with pins, so the hint ranks them exactly like Ctrl+Alt+S and the tooltip.
-    const suggestion = config.get<boolean>('suggestBestAccount', true)
+    // Off by default (package.json): it is a note about other accounts, shown only when asked for.
+    const suggestion = config.get<boolean>('suggestBestAccount', false)
       ? this.computeSuggestion(accounts, activeId)
       : undefined;
 
@@ -1120,7 +1121,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** The hint to show, unless the user already said "Not now" for this exact situation. */
+  /** The note to show, unless the user already dismissed it for this exact situation. */
   private computeSuggestion(
     accounts: AccountMeta[],
     activeId: string | undefined
@@ -1131,7 +1132,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     return dismissed[suggestion.key] === undefined ? suggestion : undefined;
   }
 
-  /** Remembers "Not now" for this exact situation; a new reset or a different best account shows it again. */
+  /** Remembers "Dismiss" for this exact situation; a new reset or a different best account shows it again. */
   public async handleDismissSuggestion(key: string): Promise<void> {
     const now = Date.now();
     const stored = this.ctx.globalState?.get<Record<string, number>>(DISMISSED_SUGGESTIONS_KEY, {}) ?? {};
