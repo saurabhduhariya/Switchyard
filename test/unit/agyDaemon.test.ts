@@ -20,6 +20,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 import * as child_process from 'node:child_process';
 import {
   AGY_HUB_PROCESS_PATTERN,
+  AGY_HUB_SPACED_PATH_PATTERN,
   WSL_AGY_HUB_CLEANUP_SCRIPT,
   killAgyHubDaemon,
 } from '../../src/platform/agyDaemon';
@@ -37,6 +38,8 @@ const DAEMONS = [
 ];
 const NOT_DAEMONS = [
   '/x/agy chat',
+  '/x/agy --hubris',
+  '/x/agy chat /tmp/agy --hub',
   '/opt/antigravity/antigravity --type=utility --ext=/opt/antigravity/resources/app/extensions/agy hub',
   `sh -c pkill -9 -f '${AGY_HUB_PROCESS_PATTERN}' 2>/dev/null || true; rm -f x`,
   'vim /tmp/agy --hub',
@@ -51,11 +54,12 @@ function hasCommand(cmd: string): boolean {
 
 /** Starts a sleeping node process whose command line starts with `argv0 ...args`. */
 function fakeProcess(argv0: string, args: string[]): realChildProcess.ChildProcess {
-  // "--" keeps node from reading the fake daemon flags as its own options.
-  return realChildProcess.spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', '--', ...args], {
-    argv0,
-    stdio: 'ignore',
-  });
+  const title = [argv0, ...args].join(' ');
+  return realChildProcess.spawn(
+    process.execPath,
+    ['-e', `process.title = ${JSON.stringify(title)}; setTimeout(() => {}, 30000)`],
+    { argv0, stdio: 'ignore' }
+  );
 }
 
 async function waitFor(check: () => boolean, ms = 3000): Promise<boolean> {
@@ -70,9 +74,12 @@ async function waitFor(check: () => boolean, ms = 3000): Promise<boolean> {
 function commandLineVisible(pid: number | undefined): boolean {
   if (!pid) return false;
   try {
-    return realFs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('setTimeout');
+    const args = realFs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+    return args.length > 0 && !args.includes('setTimeout');
   } catch {
-    return process.platform === 'darwin';
+    if (process.platform !== 'darwin') return false;
+    const args = realChildProcess.spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8' });
+    return args.status === 0 && Boolean(args.stdout.trim()) && !args.stdout.includes('setTimeout');
   }
 }
 
@@ -90,10 +97,19 @@ describe('AGY_HUB_PROCESS_PATTERN', () => {
   });
 
   it('is the pattern used in the WSL cleanup script, which still removes the cached files', () => {
-    expect(WSL_AGY_HUB_CLEANUP_SCRIPT).toContain(`pkill -9 -f '${AGY_HUB_PROCESS_PATTERN}' 2>/dev/null || true; rm -f `);
+    expect(WSL_AGY_HUB_CLEANUP_SCRIPT).toContain(`pkill -9 -f '${AGY_HUB_PROCESS_PATTERN}' 2>/dev/null || true; `);
     for (const file of ['daemon/hub_"*.json', 'user_status.json', 'agyhub_summaries_proto.pb']) {
       expect(WSL_AGY_HUB_CLEANUP_SCRIPT).toContain(`$HOME/.gemini/antigravity/${file}`);
     }
+  });
+
+  it('checks the executable name before matching hub commands with spaces in the path', () => {
+    const pattern = new RegExp(AGY_HUB_SPACED_PATH_PATTERN);
+    expect(pattern.test('/home/some user/.gemini/bin/agy --hub')).toBe(true);
+    expect(pattern.test('/mnt/c/Program Files/Antigravity IDE/resources/app/extensions/agy/bin/agy.exe --hub')).toBe(true);
+    expect(pattern.test('/home/some user/.gemini/bin/agy --hubris')).toBe(false);
+    expect(pattern.test('/x/agy chat /tmp/agy --hub')).toBe(false);
+    expect(WSL_AGY_HUB_CLEANUP_SCRIPT).toContain("pgrep -x 'agy(\\.exe)?'");
   });
 });
 
@@ -169,7 +185,9 @@ describe.skipIf(!hasCommand('pkill') || !hasCommand('sh'))('WSL cleanup script r
       await waitFor(() => commandLineVisible(hub.pid) && commandLineVisible(other.pid));
       // Only for this test: limit pkill to children of the test process so a real
       // Antigravity daemon on the developer's machine is never touched.
-      const script = WSL_AGY_HUB_CLEANUP_SCRIPT.replace('pkill -9 -f', `pkill -9 -P ${process.pid} -f`);
+      const script = WSL_AGY_HUB_CLEANUP_SCRIPT
+        .replace('pkill -9 -f', `pkill -9 -P ${process.pid} -f`)
+        .replace('pgrep -x', `pgrep -P ${process.pid} -x`);
       expect(script).not.toBe(WSL_AGY_HUB_CLEANUP_SCRIPT);
 
       const r = realChildProcess.spawnSync('sh', ['-c', script], { env: { ...process.env, HOME: home } });
