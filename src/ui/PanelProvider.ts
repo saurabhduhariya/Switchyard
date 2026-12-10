@@ -35,6 +35,7 @@ import type {
 import { Logger } from '../util/logger';
 import { Mutex } from '../util/mutex';
 import { StatusBar } from './StatusBar';
+import { checkWebviewSetting, describeKeyForLog } from './webviewSettings';
 import { SwitchEngine } from '../switch/SwitchEngine';
 import { describeQuotaError, QuotaCollector } from '../quota/QuotaCollector';
 import { BurnRateAnalyzer } from '../quota/BurnRateAnalyzer';
@@ -184,8 +185,17 @@ export class PanelProvider implements vscode.WebviewViewProvider {
             break;
 
           case 'updateSetting': {
+            // Only the settings the panel has controls for, with valid values (see webviewSettings.ts).
+            const checked = checkWebviewSetting(msg.key, msg.value);
+            if (!checked.ok) {
+              this.logger.warn(
+                `Ignored a settings change from the panel for "${describeKeyForLog(msg.key)}": ${checked.reason}`
+              );
+              await this.push(); // re-send the real values so the panel shows them again
+              break;
+            }
             const config = vscode.workspace.getConfiguration('switchyard');
-            await config.update(msg.key, msg.value, vscode.ConfigurationTarget.Global);
+            await config.update(checked.key, checked.value, vscode.ConfigurationTarget.Global);
             await this.push();
             break;
           }

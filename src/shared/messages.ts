@@ -189,7 +189,12 @@ export type ToHost =
   | { type: 'saveDetected'; id: string }
   | { type: 'openSettings' }
   | { type: 'openSettingsEditor' }
-  | { type: 'updateSetting'; key: string; value: unknown }
+  /** Checked on the host against WEBVIEW_SETTABLE (src/ui/webviewSettings.ts); other keys are refused. */
+  | {
+      type: 'updateSetting';
+      key: 'mode' | 'addAccountMethod' | 'statusBarMode' | 'maskEmails' | 'confirmBeforeSwitch' | 'backupRetention';
+      value: unknown;
+    }
   | { type: 'openBackupsFolder' }
   | { type: 'restoreBackup' }
   | { type: 'revealProfile'; id: string }

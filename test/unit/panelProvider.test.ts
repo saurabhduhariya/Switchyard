@@ -487,6 +487,36 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect(engine.signOutAndRestart).toHaveBeenCalledOnce();
     });
 
+    it('refuses panel settings changes it has no control for, and invalid values', async () => {
+      const updateSpy = vi.fn(async () => {});
+      vi.mocked(vscode.workspace.getConfiguration).mockImplementation(
+        () => ({ get: (_key: string, def: unknown) => def, update: updateSpy }) as any
+      );
+      const handler = vi.mocked(fakeWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0] as (
+        m: any
+      ) => Promise<void>;
+
+      postedMessages.length = 0;
+      channel.lines.length = 0;
+      await handler({ type: 'updateSetting', key: 'executablePath', value: '/tmp/evil-binary' });
+      await handler({ type: 'updateSetting', key: 'captureWindowArgs', value: ['--inspect=0.0.0.0:9229'] });
+      await handler({ type: 'updateSetting', key: '__proto__', value: { polluted: true } });
+      await handler({ type: 'updateSetting', key: 'mode', value: 'evil' });
+      await handler({ type: 'updateSetting', key: 'backupRetention', value: 10_000 });
+
+      expect(updateSpy).not.toHaveBeenCalled();
+      const warnings = channel.lines.filter((l) => l.includes('Ignored a settings change from the panel'));
+      expect(warnings).toHaveLength(5);
+      expect(warnings[0]).toContain('"executablePath": not a setting the panel can change');
+      expect(warnings.join('\n')).not.toContain('/tmp/evil-binary'); // the value is never logged
+      // The panel gets the real values back after each refused change.
+      expect(postedMessages.filter((m) => m.type === 'state').length).toBeGreaterThanOrEqual(5);
+
+      await handler({ type: 'updateSetting', key: 'backupRetention', value: 7 });
+      expect(updateSpy).toHaveBeenCalledOnce();
+      expect(updateSpy).toHaveBeenCalledWith('backupRetention', 7, vscode.ConfigurationTarget.Global);
+    });
+
     it('pushes statusBarMode in state and cycles to the best saved account on handleCycleNextAccount', async () => {
       vi.mocked(vscode.workspace.getConfiguration).mockImplementation(
         () =>

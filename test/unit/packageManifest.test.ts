@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { TRUSTED_STATUS_BAR_COMMANDS } from '../../src/shared/statusBarModel';
 import type { StatusBarMode } from '../../src/shared/messages';
+import { checkWebviewSetting, WEBVIEW_SETTABLE } from '../../src/ui/webviewSettings';
 
 interface Manifest {
   contributes: {
@@ -13,6 +14,8 @@ interface Manifest {
       properties: Record<
         string,
         {
+          type?: string;
+          scope?: string;
           default?: unknown;
           enum?: string[];
           enumDescriptions?: string[];
@@ -110,4 +113,52 @@ describe('setting descriptions', () => {
       }
     }
   });
+});
+
+describe('settings the panel may change (F8)', () => {
+  const props = manifest.contributes.configuration.properties;
+  const settingsView = fs.readFileSync(path.join(root, 'webview/src/components/SettingsView.svelte'), 'utf8');
+  const sentKeys = [...settingsView.matchAll(/type: 'updateSetting', key: '([^']+)'/g)].map((m) => m[1]);
+
+  it('allows exactly the keys SettingsView sends', () => {
+    expect(sentKeys.length).toBeGreaterThan(0);
+    expect([...new Set(sentKeys)].sort()).toEqual(Object.keys(WEBVIEW_SETTABLE).sort());
+  });
+
+  it('matches package.json for every allowed key, and accepts its default', () => {
+    for (const [key, rule] of Object.entries(WEBVIEW_SETTABLE)) {
+      const prop = props[`switchyard.${key}`];
+      expect(prop, key).toBeDefined();
+      if (rule === 'boolean') expect(prop!.type, key).toBe('boolean');
+      else if (Array.isArray(rule)) expect([...rule].sort(), key).toEqual([...(prop!.enum ?? [])].sort());
+      else expect(prop!.type, key).toBe('number');
+      expect(checkWebviewSetting(key, prop!.default).ok, key).toBe(true);
+    }
+  });
+
+  it('never allows the settings that launch programs or change the sign-in window', () => {
+    for (const key of ['executablePath', 'captureWindowArgs', 'captureWindowDisabledExtensions']) {
+      expect(props[`switchyard.${key}`], key).toBeDefined();
+      expect(Object.keys(WEBVIEW_SETTABLE)).not.toContain(key);
+    }
+  });
+});
+
+describe('panel defaults match package.json (F9)', () => {
+  const store = fs.readFileSync(path.join(root, 'webview/src/stores/app.svelte.ts'), 'utf8');
+  /** 'tokenSwap' -> "tokenSwap", true -> true, 5 -> 5 */
+  const literal = (s: string): unknown => JSON.parse(s.trim().replace(/^'(.*)'$/, '"$1"'));
+
+  it.each(['mode', 'addAccountMethod', 'statusBarMode', 'maskEmails', 'confirmBeforeSwitch', 'backupRetention'])(
+    '%s starts with the package.json default and falls back to it',
+    (key) => {
+      const expected = manifest.contributes.configuration.properties[`switchyard.${key}`]!.default;
+      const initial = store.match(new RegExp(`let ${key} = \\$state(?:<[^>]+>)?\\(([^)]+)\\);`))?.[1];
+      const fallback = store.match(new RegExp(`${key} = data\\.${key} \\?\\? ([^;]+);`))?.[1];
+      expect(initial, 'initial value').toBeDefined();
+      expect(fallback, 'fallback value').toBeDefined();
+      expect(literal(initial!), 'initial value').toEqual(expected);
+      expect(literal(fallback!), 'fallback value').toEqual(expected);
+    }
+  );
 });

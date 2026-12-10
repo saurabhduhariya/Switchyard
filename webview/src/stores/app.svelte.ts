@@ -22,7 +22,9 @@ let busyMessage = $state('');
 let error = $state('');
 let maskEmails = $state(false);
 let statusBarMode = $state<StatusBarMode>('quota');
-let mode = $state<'profile' | 'tokenSwap'>('profile');
+// Same default as `switchyard.mode` in package.json, so the panel never shows profile-mode
+// labels before the first state message arrives.
+let mode = $state<'profile' | 'tokenSwap'>('tokenSwap');
 let addAccountMethod = $state<'sideWindow' | 'signOutRestart'>('sideWindow');
 let confirmBeforeSwitch = $state(true);
 let backupRetention = $state(5);
@@ -212,7 +214,7 @@ export function handleMessage(data: ToWebview): void {
       activeId = data.activeId;
       maskEmails = data.maskEmails ?? false;
       statusBarMode = data.statusBarMode ?? 'quota';
-      mode = data.mode ?? 'profile';
+      mode = data.mode ?? 'tokenSwap';
       addAccountMethod = data.addAccountMethod ?? 'sideWindow';
       confirmBeforeSwitch = data.confirmBeforeSwitch ?? true;
       backupRetention = data.backupRetention ?? 5;
