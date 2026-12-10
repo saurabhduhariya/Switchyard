@@ -9,24 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-10
+
 ### Fixed
-- **Stopping the `agy` hub on Linux and macOS**: the `pkill` command Switchyard uses to stop the hub before a switch, before opening the sign-in window, and when that window closes never ran. Its pattern used syntax `pkill` rejects, so only the hub listed in `hub_*.json` was stopped and any other hub kept the previous account's session. The pattern now only matches programs named `agy` started with `--hub` or `hub`. Antigravity's own windows and the `agy` CLI are never matched.
+- **Stopping the `agy` hub on Linux and macOS**: the `pkill` command Switchyard uses to stop the hub before a switch, before opening the sign-in window, and when that window closes never ran. Its pattern used syntax `pkill` rejects, so only the hub listed in `hub_*.json` was stopped and any other hub kept the previous account's session. Cleanup now recognises hub arguments, including a legacy hub port flag. For executable paths with spaces, it checks the process name before stopping the hub.
 - **Stopping the `agy` hub inside WSL**: the cleanup command run in a WSL distro matched its own shell, so `pkill` killed that shell and the cached `hub_*.json` and `user_status.json` files were not removed.
 - **"Save account?" prompt kept coming back**: when you were signed in with an account Switchyard had not saved, the "Save to Switchyard?" notification and the panel's "Save …?" bar reappeared every few seconds. Now the notification appears once per account per session, and a dismissed panel bar stays dismissed. **Ignore** is remembered, also after a restart; to save that account later, use **Switchyard: Add Account**. Saving it clears the Ignore.
 - **Free (Starter) accounts stayed on "Loading quota…"**: Antigravity 2.6 also sends a Claude + GPT 5-hour bucket for free accounts, and Switchyard threw every such reading away as if it belonged to another account. Starter accounts still show weekly quota only, since that plan has no 5-hour limit.
 - **Made-up quota numbers**: when Antigravity's answer had no Claude + GPT group (or a renamed one), Switchyard stored 0%, which showed a red "Low" bar and a red status bar for an account with quota left. Missing values are now shown as unknown (`—`). The fallback readers also no longer copy the weekly value into a fake 5-hour bucket, store Claude + GPT as 0% or Gemini as 100% when they could not read them, or follow whichever model happens to be listed first.
 - **Quota group names**: groups are now recognised by their bucket ids (`gemini-…`, `3p-…`) before their display names, so a renamed group still lands in the right place. When two groups map to the same model family, the one with less left is used. Unknown group and window names are written to the log once.
-- **Quota hint and `Ctrl+Alt+S` could name different accounts**: the "running low" hint, **Cycle to Next Best Account** and the status bar tooltip's **Switch to** links each ranked saved accounts their own way, and the hint ignored pins. They now share one ranking, so the hint always names the account `Ctrl+Alt+S` switches to and the tooltip lists first.
+- **The accounts panel could change any Switchyard setting**: the panel's settings messages were written to whatever `switchyard.*` key they named, including `executablePath`, the program Switchyard starts on the next switch. The panel can now only change the six settings it shows (`mode`, `addAccountMethod`, `statusBarMode`, `maskEmails`, `confirmBeforeSwitch`, `backupRetention`), and only to valid values. Anything else is refused and logged.
+- **Profile-mode labels flashed on startup**: the panel assumed profile mode until its first update arrived, while the default is token swap. It now starts in token-swap mode.
+- **Quota hint and `Ctrl+Alt+S` could name different accounts**: the quota hint, **Switch to Next Account** and the status bar tooltip's **Switch to** links each ranked saved accounts their own way, and the hint ignored pins. They now share one ranking, so the hint always names the account `Ctrl+Alt+S` switches to and the tooltip lists first.
 - **Emails and the hub's CSRF token in logs**: email addresses were written in full to the Output channel and the switch helper's log, and the local `agy` hub's CSRF token was not masked. Emails are now shortened (`j***@example.com`), and CSRF tokens and UUIDs are removed.
 
+- **`switchyard.backupRetention` did nothing**: a full copy of the IDE database was kept for every switch and sign-out and none was ever deleted (one test machine had 94 backups, 791 MB). Cleanup runs after a successful token swap or sign-out and during normal IDE startup. It keeps the latest rollback copy within the configured total and skips unrelated or incomplete folders. The user setting accepts 1 to 20 backups and defaults to 5. A failed switch and its relaunch skip cleanup. **The first normal startup can delete older backups.** Use **Switchyard: Open Backups Folder** to copy any you want to keep.
+- **"Live" when there was no reading**: the active card said "Live" even with no quota at all, for numbers from the IDE database, and while refreshing was failing. It now says **Live** only for a fresh read, otherwise **Updated 7m ago** (with "from IDE database" or "refresh failing" when that applies) or **No reading yet**. Other accounts say **Checked 3h ago** (amber after 24 hours) instead of falling back to when they were last used. The status bar tooltip shows the same label. Failed refreshes are marked even when Switchyard retains the previous reading.
+
 ### Changed
+- **Wording that read like a way around limits**:
+  - The "Running low" banner is now **Quota on other accounts** ("This account: Gemini weekly 6%. Work: Gemini weekly 90%."), with **Switch to …** and **Dismiss** instead of **Not now**.
+  - **Cycle to Next Best Account** is renamed **Switch to Next Account**. The command id and `Ctrl+Alt+S` are unchanged, so your keybindings keep working.
+  - Profile mode is described as keeping work and personal accounts apart, no longer as running accounts side by side.
+  - The README has a new section, "Switching and Google's terms".
+- **The "Quota on other accounts" note is off by default** (`switchyard.suggestBestAccount` is now `false`). Turn it back on in your settings with `"switchyard.suggestBestAccount": true`.
 - **Compact account rows show the 5-hour quota**: in the compact view (the default for other accounts), each row now shows weekly and 5-hour, for example `Gemini 80% · 5h 42%`, and the bar follows whichever has less left. The 5-hour bucket usually runs out first on Pro and Ultra. Starter accounts still show weekly only.
 - **How the next account is picked**: when the signed-in account is low, an account that covers more of its low buckets now comes first, even ahead of a pinned account that covers fewer. Otherwise pinned accounts with quota left still come first. A pinned account now also wins a tie in the quota hint.
 - **One definition of "low" quota**: the panel, the status bar, the quota hint and account cycling used different limits (10%, 15%, 25% and 30%). They now share one rule:
   - **10% or less** is low: red bar and "Low" chip in the panel, amber status bar background with a warning icon in its tooltip, and the level that triggers the quota hint and reset notifications. The status bar used to warn from 15%.
   - **Above 10% up to 25%** is amber in the panel. It used to be amber up to 30%.
-  - **Above 25%** is healthy: an account must be above 25% (it used to be 25% or more) to be suggested by the quota hint or ranked as healthy by **Cycle to Next Best Account**.
+  - **Above 25%** is healthy: an account must be above 25% (it used to be 25% or more) to be suggested by the quota hint or ranked as healthy by **Switch to Next Account**.
   - **0%** stays red in the status bar.
+
+### Verification
+
+- Live switching, keychain and path checks on Windows, WSL, and macOS are pending manual verification.
 
 ## [0.6.0] - 2026-11-29
 
