@@ -6,6 +6,7 @@
   import OverflowMenu, { type MenuItem } from './OverflowMenu.svelte';
   import Icon from './Icon.svelte';
   import { accountDisplayName } from '../../../src/shared/accountName';
+  import { quotaTierFor } from '../../../src/shared/quotaRules';
   import { describeQuotaFreshness } from '../lib/formatQuota';
   import { postToHost } from '../lib/vscode';
   import { getMode, getQuotaError, getTrend, isQuotaRefreshFailing, isRefreshing, startRefresh } from '../stores/app.svelte';
@@ -27,7 +28,7 @@
   let renameInput: HTMLInputElement | undefined = $state();
 
   let username = $derived(accountDisplayName(account, hideEmail));
-  let tierName = $derived(account.plan || account.quota?.tierName || 'Antigravity Quota');
+  let tierName = $derived(quotaTierFor(account.plan, account.quota?.tierName) || 'Antigravity Quota');
   // "Live" only for a fresh live read; otherwise how old it is and why (database fallback, failing
   // reads). Re-evaluated every 15 s so it moves from "Live" to "Updated 3m ago" if reads stop.
   let now = $state(Date.now());

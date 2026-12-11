@@ -46,7 +46,7 @@ export function findQuotaResets(
   for (const account of accounts) {
     if (account.id === activeId || !account.quota) continue;
 
-    for (const bucket of readBuckets(account.quota)) {
+    for (const bucket of readBuckets(account.quota, account.plan)) {
       if (!isLowQuota(bucket.percent)) continue;
       if (!bucket.resetTime) continue;
       const resetAt = Date.parse(bucket.resetTime);

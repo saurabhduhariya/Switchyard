@@ -5,6 +5,7 @@
   import OverflowMenu, { type MenuItem } from './OverflowMenu.svelte';
   import Icon from './Icon.svelte';
   import { accountDisplayName } from '../../../src/shared/accountName';
+  import { quotaTierFor } from '../../../src/shared/quotaRules';
   import { describeQuotaFreshness } from '../lib/formatQuota';
   import { postToHost } from '../lib/vscode';
   import { getMode, getTrend, isCompactView } from '../stores/app.svelte';
@@ -28,7 +29,7 @@
   let username = $derived(accountDisplayName(account, hideEmail));
   // Spoken name for the card and Switch button; never the email when it is hidden.
   let spokenName = $derived(hideEmail ? username : account.email);
-  let tierName = $derived(account.plan || account.quota?.tierName || 'Antigravity Quota');
+  let tierName = $derived(quotaTierFor(account.plan, account.quota?.tierName) || 'Antigravity Quota');
   // Accounts that are not signed in are not refreshed live, so old numbers may be wrong.
   // Re-evaluated every 30 s so "Checked 5m ago" keeps counting.
   let now = $state(Date.now());

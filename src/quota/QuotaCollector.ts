@@ -1,9 +1,9 @@
 import * as child_process from 'node:child_process';
 import * as net from 'node:net';
-import { extractEmailFromBuffer } from '../accounts/identity';
+import { extractEmailFromBuffer, formatExplicitPlanFromTier } from '../accounts/identity';
 import { AccountQuotaSummary, QuotaBucket } from '../accounts/types';
 import type { QuotaErrorKind, QuotaReadError } from '../shared/messages';
-import { hasFiveHourWindow } from '../shared/quotaRules';
+import { hasFiveHourWindow, isExplicitPaidPro, quotaTierFor, tierSpec } from '../shared/quotaRules';
 import { readKeys } from '../db/StateDb';
 import { discoverAgyHubEndpoint } from '../platform/agyDaemon';
 import { isWsl, toWindowsPath } from '../platform/wsl';
@@ -40,6 +40,7 @@ interface RetrieveUserQuotaSummaryResponse {
 interface ClientModelConfig {
   label?: string;
   modelName?: string;
+  disabled?: boolean;
   quotaInfo?: {
     remainingFraction?: number;
     resetTime?: string;
@@ -52,10 +53,33 @@ interface GetUserStatusResponse {
       name?: string;
       id?: string;
     };
+    planStatus?: { planInfo?: { planName?: string } };
     cascadeModelConfigData?: {
       clientModelConfigs?: ClientModelConfig[];
     };
   };
+}
+
+function quotaTierName(name?: string, id?: string): string | undefined {
+  return formatExplicitPlanFromTier({ name, id }) ?? (name || id);
+}
+
+function isThirdPartyModel(config: ClientModelConfig): boolean {
+  return /claude|gpt/i.test(config.label || config.modelName || '');
+}
+
+function tierFromUserStatus(status?: GetUserStatusResponse['userStatus']): string | undefined {
+  const planName = status?.planStatus?.planInfo?.planName;
+  if (isExplicitPaidPro(planName)) return planName;
+  const tier = quotaTierFor(quotaTierName(status?.userTier?.name, status?.userTier?.id), planName);
+  if (tierSpec(tier)?.id !== 'pro' || isExplicitPaidPro(tier)) return tier;
+
+  // The daemon can use g1-pro-tier for both subscriptions. A missing model list is inconclusive.
+  const models = status?.cascadeModelConfigData?.clientModelConfigs?.filter(isThirdPartyModel);
+  if (!models?.length) return tier;
+  return models.every((model) => model.disabled === true)
+    ? 'Google AI Pro (Trial)'
+    : 'Google AI Pro (Paid)';
 }
 
 export type QuotaGroupId = 'gemini' | 'claudeGpt';
@@ -223,17 +247,7 @@ export class QuotaCollector {
         endpoint.token,
         'GetUserStatus'
       );
-      const userTier = statusRes?.userStatus?.userTier;
-      if (userTier?.name) {
-        tierName = userTier.name;
-      } else if (userTier?.id) {
-        tierName = userTier.id;
-      } else {
-        const planName = (statusRes?.userStatus as { planStatus?: { planInfo?: { planName?: string } } })?.planStatus?.planInfo?.planName;
-        if (planName) {
-          tierName = planName;
-        }
-      }
+      tierName = tierFromUserStatus(statusRes?.userStatus);
     } catch (err) {
       this.logger?.debug('GetUserStatus tier query error:', err);
     }
@@ -696,6 +710,13 @@ export class QuotaCollector {
 
     const groups = quotaData.groups || [];
     const keys = groups.map((g) => classifyQuotaGroup(g));
+    if (tierSpec(tierName)?.id === 'pro' && !isExplicitPaidPro(tierName) && groups.some((group, index) =>
+      keys[index] === 'claudeGpt' && group.buckets?.some((bucket) =>
+        !bucket.disabled && remainingPercentOf(bucket.remainingFraction, bucket.resetTime) !== undefined
+      )
+    )) {
+      tierName = 'Google AI Pro (Paid) Quota';
+    }
     // Exactly two groups with one recognised: the other one is the remaining group.
     if (groups.length === 2 && keys.filter(Boolean).length === 1) {
       const known = keys.find(Boolean);
@@ -762,24 +783,20 @@ export class QuotaCollector {
     userStatus: NonNullable<GetUserStatusResponse['userStatus']>,
     source: 'live' | 'vscdb'
   ): AccountQuotaSummary {
-    let tierName = userStatus.userTier?.name || 'Antigravity Quota';
+    let tierName = tierFromUserStatus(userStatus) || 'Antigravity Quota';
     if (!tierName.toLowerCase().includes('quota')) {
       tierName = `${tierName} Quota`;
     }
 
     const configs = userStatus.cascadeModelConfigData?.clientModelConfigs || [];
     const isGemini = (c: ClientModelConfig) => (c.label ?? c.modelName ?? '').toLowerCase().includes('gemini');
-    const isClaudeGpt = (c: ClientModelConfig) => {
-      const l = (c.label ?? c.modelName ?? '').toLowerCase();
-      return l.includes('claude') || l.includes('gpt');
-    };
     // All models in a group share one pool, so the lowest one is the group's value. Picking the
     // first match would follow whichever model happens to be listed first (and models get removed).
     const lowestOf = (match: (c: ClientModelConfig) => boolean): ClientModelConfig | undefined => {
       let best: ClientModelConfig | undefined;
       let bestPct = Infinity;
       for (const c of configs) {
-        if (!match(c)) continue;
+        if (c.disabled || !match(c)) continue;
         const pct = remainingPercentOf(c.quotaInfo?.remainingFraction, c.quotaInfo?.resetTime);
         if (pct === undefined) continue;
         if (pct < bestPct) {
@@ -791,7 +808,7 @@ export class QuotaCollector {
     };
 
     const geminiConfig = lowestOf(isGemini);
-    const claudeGptConfig = lowestOf(isClaudeGpt);
+    const claudeGptConfig = lowestOf(isThirdPartyModel);
 
     const geminiRemaining = geminiConfig
       ? remainingPercentOf(geminiConfig.quotaInfo?.remainingFraction, geminiConfig.quotaInfo?.resetTime)
@@ -915,11 +932,7 @@ export class QuotaCollector {
           } else if (wt === 1) sOffset += 8;
           else if (wt === 5) sOffset += 4;
         }
-        if (tName) {
-          tierName = tName;
-        } else if (tId) {
-          tierName = tId === 'free-tier' || tId === 'starter-tier' ? 'Antigravity Starter Quota' : tId;
-        }
+        tierName = quotaTierName(tName, tId === 'free-tier' || tId === 'starter-tier' ? 'Antigravity Starter Quota' : tId) ?? tierName;
       }
 
       let geminiRemaining: number | undefined;

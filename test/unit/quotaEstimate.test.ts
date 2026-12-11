@@ -3,7 +3,6 @@ import type { AccountQuotaSummary } from '../../src/shared/messages';
 import {
   estimateBucket,
   estimateQuotaSummary,
-  hasEstimates,
   LIVE_FRESH_MS,
   shouldEstimate,
 } from '../../src/shared/quotaEstimate';
@@ -112,12 +111,6 @@ describe('estimateQuotaSummary', () => {
 
   it('returns undefined for no data', () => {
     expect(estimateQuotaSummary(undefined, NOW)).toBeUndefined();
-  });
-
-  it('hasEstimates reports whether anything was estimated', () => {
-    expect(hasEstimates(estimateQuotaSummary(summary(), NOW))).toBe(true);
-    expect(hasEstimates(summary())).toBe(false);
-    expect(hasEstimates(undefined)).toBe(false);
   });
 });
 

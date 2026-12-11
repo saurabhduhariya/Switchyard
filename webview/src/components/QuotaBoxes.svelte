@@ -5,8 +5,8 @@
     QuotaTrend,
     QuotaTrendSeries,
   } from '../../../src/shared/messages';
-  import { estimateQuotaSummary, hasEstimates } from '../../../src/shared/quotaEstimate';
-  import { groupRows, type BucketReading } from '../../../src/shared/quotaRules';
+  import { estimateQuotaSummary } from '../../../src/shared/quotaEstimate';
+  import { groupRows, quotaTierFor, tierSpec, type BucketReading } from '../../../src/shared/quotaRules';
   import { formatCountdown, formatPercentage, formatPercentShort } from '../lib/formatQuota';
   import { barWidth, quotaTone, windowsForTier } from '../lib/tier';
   import { describeTrend, formatTrendShort } from '../lib/trend';
@@ -49,7 +49,10 @@
 
   // Re-evaluated on the 30s tick, so a bucket flips to "estimated" the moment its reset passes.
   let quota = $derived(estimate ? estimateQuotaSummary(rawQuota, now) : rawQuota);
-  let anyEstimated = $derived(hasEstimates(quota));
+  let effectiveTier = $derived(quotaTierFor(tierName, quota?.tierName));
+  let compactRows = $derived(groupRows(quota, tierName));
+  let showClaudeGpt = $derived(compactRows.some((row) => row.group === 'claudeGpt'));
+  let anyEstimated = $derived(compactRows.some((row) => row.weekly?.estimated || row.fiveHour?.estimated));
 
   /** Numeric remaining percentage (0-100) or undefined when unknown/disabled. */
   function getBucketNumber(bucket?: QuotaBucket, fallbackNum?: number): number | undefined {
@@ -75,8 +78,10 @@
 
   // Which windows exist depends on the tier (see TIERS in src/shared/quotaRules.ts); for example
   // the Starter tier has a weekly quota only and no rolling 5-hour window.
-  let windows = $derived(windowsForTier(tierName || quota?.tierName));
-  let showFiveHour = $derived(windows.fiveHour);
+  let windows = $derived(windowsForTier(effectiveTier));
+  let showFiveHour = $derived(windows.fiveHour && (
+    tierSpec(effectiveTier)?.id !== 'proTrial' || compactRows[0]?.fiveHour !== undefined
+  ));
   let showWeekly = $derived(windows.weekly);
   // Shown as a tooltip instead of an extra line of text under the boxes.
   let planNote = $derived(
@@ -106,9 +111,6 @@
   let claude5hReset = $derived(
     getBucketCountdown(quota?.claudeGpt?.fiveHour, quota?.claudeGpt?.rolling5hResetTime)
   );
-
-  // Compact rows: weekly and 5h side by side; the bar follows whichever runs out first.
-  let compactRows = $derived(groupRows(quota, tierName || quota?.tierName));
 
   function readingText(r?: BucketReading): string {
     return `${r?.estimated ? '~' : ''}${formatPercentShort(r?.percent)}`;
@@ -179,7 +181,7 @@
 {#if !rawQuota}
   <div class="empty-note" role="note">{emptyText}</div>
 {:else if compact}
-  <div class="compact-grid">
+  <div class="compact-grid" class:gemini-only={!showClaudeGpt}>
     {#each compactRows as row (row.group)}
       <div class="compact-item" title={compactTitle(row)}>
         <span class="compact-name">{row.label}</span>
@@ -200,7 +202,7 @@
     {/each}
   </div>
 {:else}
-  <div class="quota-grid" title={planNote}>
+  <div class="quota-grid" class:gemini-only={!showClaudeGpt} title={planNote}>
     <div class="quota-box">
       <div class="box-title">Gemini</div>
       {#if showWeekly}
@@ -212,16 +214,18 @@
       {/if}
     </div>
 
-    <div class="quota-box">
-      <div class="box-title">Claude + GPT</div>
-      {#if showWeekly}
-        {@render metric('Claude and GPT', 'Weekly', claudeWeekly, claudeWeeklyReset, false, quota?.claudeGpt?.weekly?.estimated === true)}
-        {@render trendRow(trend?.claudeGpt, 'Claude and GPT')}
-      {/if}
-      {#if showFiveHour}
-        {@render metric('Claude and GPT', '5h', claude5h, claude5hReset, showWeekly, quota?.claudeGpt?.fiveHour?.estimated === true)}
-      {/if}
-    </div>
+    {#if showClaudeGpt}
+      <div class="quota-box">
+        <div class="box-title">Claude + GPT</div>
+        {#if showWeekly}
+          {@render metric('Claude and GPT', 'Weekly', claudeWeekly, claudeWeeklyReset, false, quota?.claudeGpt?.weekly?.estimated === true)}
+          {@render trendRow(trend?.claudeGpt, 'Claude and GPT')}
+        {/if}
+        {#if showFiveHour}
+          {@render metric('Claude and GPT', '5h', claude5h, claude5hReset, showWeekly, quota?.claudeGpt?.fiveHour?.estimated === true)}
+        {/if}
+      </div>
+    {/if}
   </div>
   {#if anyEstimated}
     <div class="plan-note" role="note">
@@ -251,6 +255,11 @@
     flex-direction: column;
     gap: 8px;
     min-width: 0;
+  }
+
+  .quota-grid.gemini-only,
+  .compact-grid.gemini-only {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .quota-box + .quota-box {

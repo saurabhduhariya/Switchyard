@@ -246,6 +246,7 @@ describe('statusBarModel', () => {
     const starterRes = buildStatusBarPresentation([starterAcc], 'acc-1', false, { now: NOW });
     expect(starterRes.quotaItem.severity).toBe('none');
     expect(starterRes.tooltipMarkdown).toContain('| **Gemini** | 65% | — |');
+    expect(starterRes.tooltipMarkdown).not.toContain('Claude + GPT');
 
     // Reset already passed on stale reading -> estimated ~100%, so not error
     const refilled: AccountMeta = {

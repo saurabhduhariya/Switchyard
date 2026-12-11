@@ -23,7 +23,9 @@ import { estimateQuotaSummary, shouldEstimate } from './quotaEstimate';
 import {
   type BucketReading,
   type QuotaGroupKey,
+  hasClaudeGptQuota,
   quotaLevel,
+  quotaTierFor,
   readBuckets,
   windowsForTier,
 } from './quotaRules';
@@ -171,7 +173,7 @@ function formatQuotaItemText(
   pacing: PacingAdvisory | undefined
 ): { visible: boolean; text: string } {
   if (mode === 'minimal') {
-    const badge = compactTierBadge(active.plan || effectiveQuota?.tierName);
+    const badge = compactTierBadge(quotaTierFor(active.plan, effectiveQuota?.tierName));
     return badge ? { visible: true, text: badge } : { visible: false, text: '' };
   }
 
@@ -290,7 +292,8 @@ function buildActiveTooltip(
 ): string {
   const sections: string[] = [];
   const displayName = escapeMarkdown(accountDisplayName(active, hideEmails));
-  const rawTier = active.plan || effectiveQuota?.tierName;
+  const rawTier = quotaTierFor(active.plan, effectiveQuota?.tierName);
+  const showClaudeGpt = hasClaudeGptQuota(rawTier);
   const tierLabel = rawTier ? shortTierName(rawTier) : undefined;
   const emailNote =
     !hideEmails && active.label?.trim() ? ` · \`${escapeMarkdown(active.email)}\`` : '';
@@ -311,6 +314,7 @@ function buildActiveTooltip(
     ];
 
     for (const g of groups) {
+      if (g.key === 'claudeGpt' && !showClaudeGpt) continue;
       const weekly = readings.find((r) => r.group === g.key && r.window === 'weekly');
       const fiveHour = windows.fiveHour
         ? readings.find((r) => r.group === g.key && r.window === 'fiveHour')
@@ -354,7 +358,7 @@ function buildActiveTooltip(
   });
   sections.push(`$(history) _${escapeMarkdown(freshness.text)}_`);
 
-  if (pacing) {
+  if (pacing && (showClaudeGpt || !pacing.bucket.startsWith('claudeGpt.'))) {
     const label = formatPacingBucketLabel(pacing.bucket);
     const tte = formatTteShort(pacing.tteMinutes);
     const ttr = pacing.ttrMinutes !== null ? formatTteShort(pacing.ttrMinutes, false) : undefined;
@@ -379,7 +383,7 @@ function buildActiveTooltip(
         `Gem ${formatRateHourly(burnRates.gemini.burnRatePerHour)}${tte ? ` (${tte})` : ''}`
       );
     }
-    if (burnRates?.claudeGpt && burnRates.claudeGpt.burnRatePerHour >= 0.5) {
+    if (showClaudeGpt && burnRates?.claudeGpt && burnRates.claudeGpt.burnRatePerHour >= 0.5) {
       const tte = formatTteShort(burnRates.claudeGpt.tteMinutes);
       activeBurnParts.push(
         `Cld ${formatRateHourly(burnRates.claudeGpt.burnRatePerHour)}${tte ? ` (${tte})` : ''}`

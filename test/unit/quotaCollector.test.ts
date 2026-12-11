@@ -143,7 +143,7 @@ describe('AccountStore.updateQuota', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const parsed = (collector as any).parseQuotaSummaryResponse(rawDto, 'Google AI Pro', 'live');
 
-    expect(parsed.tierName).toBe('Google AI Pro Quota');
+    expect(parsed.tierName).toBe('Google AI Pro (Paid) Quota');
     expect(parsed.source).toBe('live');
 
     // Gemini assertions
@@ -225,6 +225,45 @@ describe('AccountStore.updateQuota', () => {
     const quota = await (collector as any).requestLiveQuota({ port: 1234, token: 'test-token' });
     expect(quota).toBeDefined();
     expect(quota?.tierName).toBe('g1-pro-tier Quota');
+  });
+
+  it.each([
+    { disabled: true, label: 'Trial' },
+    { disabled: undefined, label: 'Paid' },
+  ])('resolves a generic Pro account as $label from Claude availability', async ({ disabled, label }) => {
+    const collector = new QuotaCollector();
+    const userStatus = {
+      userTier: { id: 'g1-pro-tier' },
+      planStatus: { planInfo: { planName: 'Pro' } },
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          { label: 'Gemini 4 Hydrogen', quotaInfo: { remainingFraction: 0.88 } },
+          { label: 'Claude Opus 5.5', disabled, quotaInfo: { remainingFraction: 0.75 } },
+        ],
+      },
+    };
+    (collector as any).sendConnectRpc = async (_port: number, _token: string, method: string) =>
+      method === 'GetUserStatus' ? { userStatus } : {
+        response: { groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-weekly', remainingFraction: 0.88 }] }] },
+      };
+
+    const result = await (collector as any).requestLiveQuota({ port: 1234, token: 'test-token' });
+    const fallback = (collector as any).parseUserStatusResponse(userStatus, 'live');
+    expect(result?.tierName).toBe(`Google AI Pro (${label}) Quota`);
+    expect(fallback.tierName).toBe(result?.tierName);
+    expect(fallback.claudeGpt.weekly?.remainingPercent).toBe(disabled ? undefined : 75);
+  });
+
+  it('recognises paid access from a real third-party bucket, including an exhausted one', () => {
+    const collector = new QuotaCollector();
+    const result = (collector as any).parseQuotaSummaryResponse({
+      groups: [
+        { displayName: 'Gemini', buckets: [{ bucketId: 'gemini-weekly', remainingFraction: 0.88 }] },
+        { displayName: 'Claude', buckets: [{ bucketId: '3p-weekly', remainingFraction: 0 }] },
+      ],
+    }, 'Google AI Pro');
+    expect(result.tierName).toBe('Google AI Pro (Paid) Quota');
+    expect(result.claudeGpt.weekly?.remainingPercent).toBe(0);
   });
 
   it('stores live Starter quota even when Antigravity 2.6+ includes a 3p-5h bucket', async () => {

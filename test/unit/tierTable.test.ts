@@ -50,8 +50,8 @@ describe('groupRows (compact rows show weekly and 5h)', () => {
     const q = pro([70, 20], [60, 10]);
     q.tierName = 'Antigravity Starter Quota';
     const rows = groupRows(q, 'Antigravity Starter');
-    expect(rows.map((r) => r.fiveHour)).toEqual([undefined, undefined]);
-    expect(rows.map((r) => r.lowest?.percent)).toEqual([70, 60]);
+    expect(rows.map((r) => r.fiveHour)).toEqual([undefined]);
+    expect(rows.map((r) => r.lowest?.percent)).toEqual([70]);
   });
 
   it('drops a disabled 5h bucket', () => {
@@ -180,15 +180,15 @@ describe('tier table', () => {
     expect(hasFiveHourWindow(undefined)).toBe(true);
   });
 
-  it('a name that matches several tiers resolves to Starter first, so a free account never shows 5h', () => {
-    expect(tierSpec('Google AI Pro (free trial)')?.id).toBe('starter');
-    expect(hasFiveHourWindow('Google AI Pro (free trial)')).toBe(false);
+  it('recognises standard free trials separately from Free and paid Pro', () => {
+    expect(tierSpec('Google AI Pro (free trial)')?.id).toBe('proTrial');
+    expect(tierSpec('g1-pro-trial-tier')?.id).toBe('proTrial');
+    expect(tierSpec('Google AI Pro (eligible premium device trial)')?.id).toBe('pro');
   });
 
   it('readBuckets follows the table: Starter lists only weekly buckets, Pro lists both', () => {
     expect(readBuckets(quotaWith('Antigravity Starter Quota')).map((b) => b.label)).toEqual([
       'Gemini weekly',
-      'Claude + GPT weekly',
     ]);
     expect(readBuckets(quotaWith('Google AI Pro Quota')).map((b) => b.label)).toEqual([
       'Gemini weekly',
@@ -196,6 +196,24 @@ describe('tier table', () => {
       'Claude + GPT weekly',
       'Claude + GPT 5h',
     ]);
+  });
+
+  it.each(['Google AI Plus', 'Free & Plus', 'Google AI Pro (Trial)'])(
+    'hides cached third-party quota for %s',
+    (plan) => {
+      const quota = quotaWith('Antigravity Quota');
+      expect(groupRows(quota, plan).map((row) => row.group)).toEqual(['gemini']);
+      expect(readBuckets(quota, plan).every((bucket) => bucket.group === 'gemini')).toBe(true);
+    }
+  );
+
+  it('uses the reported trial tier for legacy Pro accounts and keeps the paid model groups for paid tiers', () => {
+    const quota = quotaWith('Google AI Pro (Trial) Quota');
+    expect(groupRows(quota, 'Google AI Pro').map((row) => row.group)).toEqual(['gemini']);
+    expect(groupRows(quotaWith('Google AI Pro (Paid)'), 'Google AI Pro').map((row) => row.group))
+      .toEqual(['gemini', 'claudeGpt']);
+    expect(groupRows(quotaWith('Enterprise'), 'Enterprise').map((row) => row.group))
+      .toEqual(['gemini', 'claudeGpt']);
   });
 
   it('a new tier is supported by adding one table entry (no other code changes)', () => {
