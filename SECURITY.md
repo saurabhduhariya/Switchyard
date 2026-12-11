@@ -314,6 +314,6 @@ If you're contributing code:
 
 ---
 
-**Last Updated:** December 10, 2026
+**Last Updated:** December 11, 2026
 
 **Version:** 0.6.1

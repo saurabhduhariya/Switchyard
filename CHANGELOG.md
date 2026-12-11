@@ -9,13 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-12-10
+## [0.6.1] - 2026-12-11
 
 ### Fixed
+- **Google AI plan detection** now distinguishes standard Pro trials from paid-tier access when Antigravity reports a generic Pro plan. Free, Plus, and standard Pro trials show Gemini quota only in the accounts panel and status bar.
+- **Resizable sidebar** keeps account names, plan labels, freshness details, and actions readable. On narrow panels, quota columns stack and the Switch button moves below the account name. Menus take keyboard focus when opened and return it when dismissed with Escape.
 - **Stopping the `agy` hub on Linux and macOS**: the `pkill` command Switchyard uses to stop the hub before a switch, before opening the sign-in window, and when that window closes never ran. Its pattern used syntax `pkill` rejects, so only the hub listed in `hub_*.json` was stopped and any other hub kept the previous account's session. Cleanup now recognises hub arguments, including a legacy hub port flag. For executable paths with spaces, it checks the process name before stopping the hub.
 - **Stopping the `agy` hub inside WSL**: the cleanup command run in a WSL distro matched its own shell, so `pkill` killed that shell and the cached `hub_*.json` and `user_status.json` files were not removed.
 - **"Save account?" prompt kept coming back**: when you were signed in with an account Switchyard had not saved, the "Save to Switchyard?" notification and the panel's "Save …?" bar reappeared every few seconds. Now the notification appears once per account per session, and a dismissed panel bar stays dismissed. **Ignore** is remembered, also after a restart; to save that account later, use **Switchyard: Add Account**. Saving it clears the Ignore.
-- **Free (Starter) accounts stayed on "Loading quota…"**: Antigravity 2.6 also sends a Claude + GPT 5-hour bucket for free accounts, and Switchyard threw every such reading away as if it belonged to another account. Starter accounts still show weekly quota only, since that plan has no 5-hour limit.
+- **Free accounts stayed on "Loading quota…"** when Antigravity included a third-party 5-hour bucket in a Starter response. Switchyard now accepts the Gemini weekly reading.
 - **Made-up quota numbers**: when Antigravity's answer had no Claude + GPT group (or a renamed one), Switchyard stored 0%, which showed a red "Low" bar and a red status bar for an account with quota left. Missing values are now shown as unknown (`—`). The fallback readers also no longer copy the weekly value into a fake 5-hour bucket, store Claude + GPT as 0% or Gemini as 100% when they could not read them, or follow whichever model happens to be listed first.
 - **Quota group names**: groups are now recognised by their bucket ids (`gemini-…`, `3p-…`) before their display names, so a renamed group still lands in the right place. When two groups map to the same model family, the one with less left is used. Unknown group and window names are written to the log once.
 - **The accounts panel could change any Switchyard setting**: the panel's settings messages were written to whatever `switchyard.*` key they named, including `executablePath`, the program Switchyard starts on the next switch. The panel can now only change the six settings it shows (`mode`, `addAccountMethod`, `statusBarMode`, `maskEmails`, `confirmBeforeSwitch`, `backupRetention`), and only to valid values. Anything else is refused and logged.
