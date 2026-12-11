@@ -241,13 +241,19 @@
    * inside boxes.
    */
   .quota-grid {
-    container-type: inline-size;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0;
     margin-top: 12px;
     padding-top: 10px;
     border-top: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.08));
+  }
+
+  .compact-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 8px;
   }
 
   .quota-box {
@@ -269,9 +275,10 @@
   }
 
   /* Narrow sidebars: stack the two columns instead of squeezing them */
-  @container (max-width: 295px) {
-    .quota-grid {
-      grid-template-columns: 1fr;
+  @container account-card (max-width: 295px) {
+    .quota-grid,
+    .compact-grid {
+      grid-template-columns: minmax(0, 1fr);
     }
     .quota-box + .quota-box {
       padding-left: 0;
@@ -283,7 +290,7 @@
     }
   }
 
-  @container (max-width: 350px) {
+  @container account-card (max-width: 350px) {
     .trend-row {
       gap: 5px;
     }
@@ -398,6 +405,7 @@
 
   .trend-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -406,9 +414,7 @@
   .trend-text {
     font-size: 10.5px;
     color: var(--vscode-descriptionForeground, #8c8c8c);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
 
   .plan-note {
@@ -425,19 +431,6 @@
     text-overflow: ellipsis;
   }
 
-  .compact-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    margin-top: 8px;
-  }
-
-  @media (max-width: 240px) {
-    .compact-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-
   /* Name on the left, values on the right; the values drop below the name when the column is narrow. */
   .compact-item {
     display: flex;
@@ -450,6 +443,7 @@
 
   .compact-vals {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 4px;
     white-space: nowrap;

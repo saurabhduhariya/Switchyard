@@ -136,11 +136,9 @@
           <span class="sr-only">Active account.</span>
           {#if getMode() === 'profile'}
             <span>This window</span>
-            <span class="sep" aria-hidden="true">·</span>
           {/if}
-          <span class="meta-item" title="Tier: {tierName}">{shortTierName(tierName)}</span>
-          <span class="sep" aria-hidden="true">·</span>
-          <span class="meta-item freshness" class:warn={freshness.warn} title={freshness.detail}>{freshness.text}</span>
+          <span title="Tier: {tierName}">{shortTierName(tierName)}</span>
+          <span class="freshness" class:warn={freshness.warn} title={freshness.detail}>{freshness.text}</span>
         </div>
       {/if}
     </div>
@@ -193,7 +191,7 @@
 
 <style>
   .active-card {
-    container-type: inline-size;
+    container: account-card / inline-size;
     padding: 12px;
     border-radius: 8px;
     background: var(--vscode-editor-background, #1e1e1e);
@@ -204,27 +202,18 @@
 
   .meta {
     display: flex;
-    align-items: center;
-    gap: 5px;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
     margin-top: 2px;
     min-width: 0;
     font-size: 11px;
     color: var(--vscode-descriptionForeground, #9aa0a6);
-    white-space: nowrap;
-    overflow: hidden;
-  }
-
-  .meta-item {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
 
   .freshness.warn {
     color: var(--vscode-editorWarning-foreground, #cca700);
-  }
-
-  .sep {
-    opacity: 0.6;
   }
 
   .sr-only {
@@ -256,7 +245,7 @@
   .card-header {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .card-info {
@@ -274,21 +263,19 @@
     font-size: 13.5px;
     font-weight: 600;
     color: var(--vscode-foreground, #ffffff);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .pin-icon {
     font-size: 11px;
+    flex-shrink: 0;
   }
 
   .email {
     font-size: 11.5px;
     color: var(--vscode-descriptionForeground, #9aa0a6);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     margin-top: 1px;
   }
 

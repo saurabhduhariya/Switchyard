@@ -159,16 +159,18 @@
         {#if !hideEmail}
           <div class="email" title={account.email}>{account.email}</div>
         {/if}
-        <div class="meta">
-          <span class="meta-item" title="Tier: {tierName}">{shortTierName(tierName)}</span>
-          <span class="sep" aria-hidden="true">·</span>
-          <span class="meta-item age" class:stale title={freshness.detail}>
-            {#if stale}<Icon name="warning-clock" size={10} />{/if}
-            <span>{freshness.text}</span>
-          </span>
-        </div>
       {/if}
     </div>
+
+    {#if !renaming}
+      <div class="meta">
+        <span title="Tier: {tierName}">{shortTierName(tierName)}</span>
+        <span class="age" class:stale title={freshness.detail}>
+          {#if stale}<Icon name="warning-clock" size={10} />{/if}
+          <span>{freshness.text}</span>
+        </span>
+      </div>
+    {/if}
 
     <div class="header-actions">
       <button class="icon-btn reveal" onclick={startRename} title="Rename account" aria-label="Rename">
@@ -189,17 +191,17 @@
       >
         <Icon name="dots" size={14} />
       </button>
-      <button
-        class="switch-btn"
-        onclick={handleSwitch}
-        {disabled}
-        title={disabled ? 'Switching is disabled in unsupported environment' : undefined}
-        aria-label="{getMode() === 'profile' ? 'Open window for' : 'Switch to'} {spokenName}"
-      >
-        <Icon name="switch" size={12} class="switch-icon" />
-        <span>{getMode() === 'profile' ? 'Open' : 'Switch'}</span>
-      </button>
     </div>
+    <button
+      class="switch-btn"
+      onclick={handleSwitch}
+      {disabled}
+      title={disabled ? 'Switching is disabled in unsupported environment' : undefined}
+      aria-label="{getMode() === 'profile' ? 'Open window for' : 'Switch to'} {spokenName}"
+    >
+      <Icon name="switch" size={12} class="switch-icon" />
+      <span>{getMode() === 'profile' ? 'Open' : 'Switch'}</span>
+    </button>
   </div>
 
   <QuotaBoxes
@@ -218,7 +220,7 @@
 
 <style>
   .account-card {
-    container-type: inline-size;
+    container: account-card / inline-size;
     padding: 12px;
     border-radius: 8px;
     background: var(--vscode-editor-background, #1e1e1e);
@@ -239,14 +241,15 @@
   }
 
   .card-header {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 10px;
+    gap: 6px 8px;
   }
 
   .card-info {
     min-width: 0;
-    flex: 1;
+    grid-area: 1 / 2;
   }
 
   .name-row {
@@ -259,29 +262,28 @@
     font-size: 13.5px;
     font-weight: 600;
     color: var(--vscode-foreground, #ffffff);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .pin-icon {
     font-size: 11px;
+    flex-shrink: 0;
   }
 
   .email {
     font-size: 11.5px;
     color: var(--vscode-descriptionForeground, #9aa0a6);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     margin-top: 1px;
   }
 
   .header-actions {
+    grid-area: 1 / 3;
     display: flex;
     align-items: center;
     gap: 4px;
-    margin-left: auto;
+    justify-self: end;
   }
 
   .icon-btn {
@@ -309,31 +311,21 @@
   }
 
   .meta {
+    grid-area: 2 / 1 / auto / 3;
     display: flex;
-    align-items: center;
-    gap: 5px;
-    margin-top: 2px;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
     min-width: 0;
     font-size: 11px;
     color: var(--vscode-descriptionForeground, #9aa0a6);
-    white-space: nowrap;
-    overflow: hidden;
+    overflow-wrap: anywhere;
   }
 
-  .meta-item {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  /* When space is short the tier name shortens with "…"; the age stays whole. */
   .age {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    flex-shrink: 0;
-  }
-
-  .meta-item:first-child {
     min-width: 0;
   }
 
@@ -341,30 +333,13 @@
     color: var(--vscode-editorWarning-foreground, #cca700);
   }
 
-  .sep {
-    opacity: 0.6;
-  }
-
-  /* Secondary icons appear on hover or keyboard focus; hidden on narrow cards. */
   .icon-btn.reveal {
     display: none;
   }
 
-  .account-card:hover .icon-btn.reveal,
-  .account-card:focus-within .icon-btn.reveal {
-    display: flex;
-  }
-
-  @container (max-width: 300px) {
-    .account-card:hover .icon-btn.reveal,
-    .account-card:focus-within .icon-btn.reveal {
-      display: none;
-    }
-  }
-
   .switch-btn {
-    flex-shrink: 0;
-    margin-left: 2px;
+    grid-area: 2 / 3;
+    justify-self: end;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -378,6 +353,42 @@
     cursor: pointer;
     transition: background 0.15s, border-color 0.15s;
     line-height: 1.5;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+
+  @container account-card (min-width: 325px) {
+    .card-header {
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+    }
+
+    .card-header > :global(.avatar) {
+      grid-row: 1 / 3;
+    }
+
+    .meta {
+      grid-area: 2 / 2 / auto / -1;
+    }
+
+    .switch-btn {
+      grid-area: 1 / 4;
+    }
+  }
+
+  @container account-card (min-width: 430px) {
+    .meta {
+      grid-column: 2;
+    }
+
+    .header-actions,
+    .switch-btn {
+      grid-row: 1 / 3;
+    }
+
+    .account-card:hover .icon-btn.reveal,
+    .account-card:focus-within .icon-btn.reveal {
+      display: flex;
+    }
   }
 
   .switch-btn:hover:not(:disabled) {

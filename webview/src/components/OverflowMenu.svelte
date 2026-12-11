@@ -100,11 +100,11 @@
 
   $effect(() => {
     place();
-    // Measure again after layout settles (fonts, portal move) to get the final height.
-    const settle = requestAnimationFrame(place);
-    // preventScroll: focusing must not scroll the panel, or the scroll listener below
-    // would close the menu the moment it opens.
-    buttons()[0]?.focus({ preventScroll: true });
+    // Wait until the menu is visible before focusing its first item.
+    const settle = requestAnimationFrame(() => {
+      place();
+      buttons()[0]?.focus({ preventScroll: true });
+    });
     // Follow the button if the panel scrolls or resizes (layout can shift while
     // quota updates arrive). Close only if the button is no longer on screen.
     const onViewportChange = () => {

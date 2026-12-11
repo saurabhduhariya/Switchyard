@@ -182,7 +182,7 @@
   }
 
   .container {
-    padding: 12px;
+    padding: 12px clamp(8px, 3vw, 12px);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -191,6 +191,7 @@
 
   .content {
     flex: 1;
+    min-width: 0;
     overflow-y: auto;
     overflow-x: hidden;
   }
