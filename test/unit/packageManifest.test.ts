@@ -7,6 +7,7 @@ import { checkWebviewSetting, WEBVIEW_SETTABLE } from '../../src/ui/webviewSetti
 import { BACKUP_RETENTION } from '../../src/constants';
 
 interface Manifest {
+  version: string;
   contributes: {
     commands: Array<{ command: string; title: string }>;
     keybindings?: Array<{ command: string; key: string; mac?: string }>;
@@ -41,6 +42,16 @@ const viewFocusCommands = Object.values(manifest.contributes.views)
 
 // Keep in sync with StatusBarMode in src/shared/messages.ts.
 const STATUS_BAR_MODES: readonly StatusBarMode[] = ['minimal', 'quota', 'compactGraph', 'burnRate'];
+
+it('keeps the extension, webview, and lockfile release versions in sync', () => {
+  const webview = JSON.parse(fs.readFileSync(path.join(root, 'webview/package.json'), 'utf8'));
+  expect(webview.version).toBe(manifest.version);
+  for (const file of ['package-lock.json', 'webview/package-lock.json']) {
+    const lock = JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+    expect(lock.version, file).toBe(manifest.version);
+    expect(lock.packages[''].version, file).toBe(manifest.version);
+  }
+});
 
 describe('package.json contributions', () => {
   it('registers every contributed command and contributes every registered one', () => {

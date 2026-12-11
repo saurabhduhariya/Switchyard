@@ -5,15 +5,20 @@ node_modules/
 dist/
 out/
 *.vsix
+*.vsix.sha256
 *.tsbuildinfo
 
 # Databases & Backups
 *.vscdb
 *.vscdb.backup
+*.vscdb-wal
+*.vscdb-shm
+*.vscdb-journal
 spike/
 
 # Test & Coverage Outputs
 .vscode-test/
+.vscode-test-web/
 coverage/
 .nyc_output/
 
@@ -27,7 +32,6 @@ pnpm-debug.log*
 .env
 .env.*
 *.txt
-token.txt
 
 # Operating System & IDE Files
 .DS_Store
@@ -39,7 +43,6 @@ Thumbs.db
 
 # Internal Development Docs
 IMPLEMENTATION_PLAN.md
-*_plan.md
 *plan*.md
 switchyard-enhancement-suggestions.md
 plan/
