@@ -74,7 +74,7 @@ export function describeQuotaFreshness(
     };
   }
 
-  const age = formatCompactAge(quota.updatedAt, false, now);
+  const age = formatCompactAge(quota.updatedAt, now);
   const ageLower = age === 'Just now' ? 'just now' : age;
   const stale = isStale(quota.updatedAt, now);
 
@@ -110,8 +110,7 @@ export function describeQuotaFreshness(
   };
 }
 
-export function formatCompactAge(ts?: number, isLive = false, now: number = Date.now()): string {
-  if (isLive) return 'Live';
+export function formatCompactAge(ts?: number, now: number = Date.now()): string {
   if (!ts) return 'Unknown';
 
   const diff = now - ts;

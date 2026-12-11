@@ -146,10 +146,6 @@ describe('formatQuota', () => {
   });
 
   describe('formatCompactAge', () => {
-    it('returns "Live" when isLive is true', () => {
-      expect(formatCompactAge(Date.now() - 10_000, true)).toBe('Live');
-    });
-
     it('returns "Unknown" when timestamp is undefined', () => {
       expect(formatCompactAge(undefined)).toBe('Unknown');
     });
