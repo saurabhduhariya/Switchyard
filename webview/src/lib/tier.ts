@@ -3,7 +3,7 @@
  */
 
 import { shortTierName } from '../../../src/shared/formatQuota';
-import { LOW_QUOTA_PERCENT } from '../../../src/shared/quotaRules';
+import { quotaLevel } from '../../../src/shared/quotaRules';
 
 export {
   hasFiveHourWindow,
@@ -22,12 +22,17 @@ export type QuotaTone = 'good' | 'warn' | 'low' | 'unknown';
 
 /** Colour band for the remaining percentage. Never the only signal: the number is always shown. */
 export function quotaTone(remainingPercent?: number): QuotaTone {
-  if (remainingPercent === undefined || remainingPercent === null || isNaN(remainingPercent)) {
-    return 'unknown';
+  switch (quotaLevel(remainingPercent)) {
+    case 'unknown':
+      return 'unknown';
+    case 'empty':
+    case 'low':
+      return 'low';
+    case 'warn':
+      return 'warn';
+    default:
+      return 'good';
   }
-  if (remainingPercent <= LOW_QUOTA_PERCENT) return 'low';
-  if (remainingPercent <= 30) return 'warn';
-  return 'good';
 }
 
 /** Clamp to 0-100 for drawing a bar. */
@@ -38,10 +43,5 @@ export function barWidth(remainingPercent?: number): number {
   return Math.max(0, Math.min(100, remainingPercent));
 }
 
-/** Quota data older than this is probably out of date for accounts that are not live. */
-export const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
-
-export function isStale(updatedAt?: number, now: number = Date.now()): boolean {
-  if (!updatedAt) return false;
-  return now - updatedAt > STALE_AFTER_MS;
-}
+// Moved to src/shared/formatQuota.ts so the status bar and the cards share them.
+export { isStale, STALE_AFTER_MS } from '../../../src/shared/formatQuota';

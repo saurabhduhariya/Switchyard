@@ -162,6 +162,8 @@ export type ToWebview =
       trends?: Record<string, QuotaTrend>;
       /** Set when the signed-in account's quota could not be read. */
       quotaError?: QuotaErrorState;
+      /** The latest refresh failed to produce usable numbers for the signed-in account. */
+      quotaRefreshFailing?: boolean;
       unsupported?: {
         reason: string;
         version?: string;
@@ -187,7 +189,12 @@ export type ToHost =
   | { type: 'saveDetected'; id: string }
   | { type: 'openSettings' }
   | { type: 'openSettingsEditor' }
-  | { type: 'updateSetting'; key: string; value: unknown }
+  /** Checked on the host against WEBVIEW_SETTABLE (src/ui/webviewSettings.ts); other keys are refused. */
+  | {
+      type: 'updateSetting';
+      key: 'mode' | 'addAccountMethod' | 'statusBarMode' | 'maskEmails' | 'confirmBeforeSwitch' | 'backupRetention';
+      value: unknown;
+    }
   | { type: 'openBackupsFolder' }
   | { type: 'restoreBackup' }
   | { type: 'revealProfile'; id: string }

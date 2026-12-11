@@ -42,18 +42,23 @@ jobs:
       - name: Run Tests
         run: npm test
 
-      - name: Package VSIX
-        run: npx @vscode/vsce package --no-dependencies
-
-      - name: Find VSIX Package
+      - name: Package VSIX and generate checksum
         id: package-info
+        env:
+          REQUESTED_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          VSIX_FILE=$(ls ag-switchyard-*.vsix | sort -V | tail -n 1)
-          echo "vsix_file=${VSIX_FILE}" >> $GITHUB_OUTPUT
           VERSION=$(node -p "require('./package.json').version")
-          echo "tag=v${VERSION}" >> $GITHUB_OUTPUT
+          TAG="v${VERSION}"
+          if [[ -n "$REQUESTED_TAG" && "$REQUESTED_TAG" != "$TAG" ]]; then
+            echo "::error::Tag $REQUESTED_TAG does not match package version $TAG"
+            exit 1
+          fi
+          VSIX_FILE="ag-switchyard-${VERSION}.vsix"
+          npm run package -- --out "$VSIX_FILE"
+          sha256sum "$VSIX_FILE" > "${VSIX_FILE}.sha256"
+          echo "vsix_file=${VSIX_FILE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Packaged: ${VSIX_FILE} (v${VERSION})"
-          sha256sum "${VSIX_FILE}" > "${VSIX_FILE}.sha256"
 
       - name: Publish to Open VSX
         run: |
@@ -66,8 +71,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || steps.package-info.outputs.tag }}
-          name: Release ${{ github.ref_type == 'tag' && github.ref_name || steps.package-info.outputs.tag }}
+          tag_name: ${{ steps.package-info.outputs.tag }}
+          name: Release ${{ steps.package-info.outputs.tag }}
           files: |
             ${{ steps.package-info.outputs.vsix_file }}
             ${{ steps.package-info.outputs.vsix_file }}.sha256

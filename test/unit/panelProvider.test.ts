@@ -59,7 +59,7 @@ import { AccountStore, MementoLike, SecretStorageLike } from '../../src/accounts
 import { AuthDetector } from '../../src/accounts/AuthDetector';
 import { SECRET_PREFIX } from '../../src/constants';
 import type { ToWebview } from '../../src/shared/messages';
-import { PanelProvider } from '../../src/ui/PanelProvider';
+import { IGNORED_DETECTED_KEY, PanelProvider } from '../../src/ui/PanelProvider';
 import { StatusBar } from '../../src/ui/StatusBar';
 import { Logger, OutputChannelLike } from '../../src/util/logger';
 import { makeSyntheticSessionEntries, writeSyntheticDb } from '../fixtures/makeDb';
@@ -487,6 +487,36 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect(engine.signOutAndRestart).toHaveBeenCalledOnce();
     });
 
+    it('refuses panel settings changes it has no control for, and invalid values', async () => {
+      const updateSpy = vi.fn(async () => {});
+      vi.mocked(vscode.workspace.getConfiguration).mockImplementation(
+        () => ({ get: (_key: string, def: unknown) => def, update: updateSpy }) as any
+      );
+      const handler = vi.mocked(fakeWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0] as (
+        m: any
+      ) => Promise<void>;
+
+      postedMessages.length = 0;
+      channel.lines.length = 0;
+      await handler({ type: 'updateSetting', key: 'executablePath', value: '/tmp/evil-binary' });
+      await handler({ type: 'updateSetting', key: 'captureWindowArgs', value: ['--inspect=0.0.0.0:9229'] });
+      await handler({ type: 'updateSetting', key: '__proto__', value: { polluted: true } });
+      await handler({ type: 'updateSetting', key: 'mode', value: 'evil' });
+      await handler({ type: 'updateSetting', key: 'backupRetention', value: 10_000 });
+
+      expect(updateSpy).not.toHaveBeenCalled();
+      const warnings = channel.lines.filter((l) => l.includes('Ignored a settings change from the panel'));
+      expect(warnings).toHaveLength(5);
+      expect(warnings[0]).toContain('"executablePath": not a setting the panel can change');
+      expect(warnings.join('\n')).not.toContain('/tmp/evil-binary'); // the value is never logged
+      // The panel gets the real values back after each refused change.
+      expect(postedMessages.filter((m) => m.type === 'state').length).toBeGreaterThanOrEqual(5);
+
+      await handler({ type: 'updateSetting', key: 'backupRetention', value: 7 });
+      expect(updateSpy).toHaveBeenCalledOnce();
+      expect(updateSpy).toHaveBeenCalledWith('backupRetention', 7, vscode.ConfigurationTarget.Global);
+    });
+
     it('pushes statusBarMode in state and cycles to the best saved account on handleCycleNextAccount', async () => {
       vi.mocked(vscode.workspace.getConfiguration).mockImplementation(
         () =>
@@ -739,7 +769,9 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
         claudeGpt: { name: 'Claude + GPT', weekly: { remainingPercent: 80, resetTime: new Date(Date.now() + 3 * 86400000).toISOString() } },
       }) as any;
 
-    const setup = async () => {
+    const setup = async (config: Record<string, unknown> = { suggestBestAccount: true }) => {
+      // The note is off by default; these tests turn it on like a user would.
+      useConfig(config);
       const a = await store.upsertFromSnapshot({ values: { 'antigravityUnifiedStateSync.oauthToken': 'QUFB' }, capturedAt: 1 }, 'A');
       const b = await store.upsertFromSnapshot({ values: { 'antigravityUnifiedStateSync.oauthToken': 'QkJC' }, capturedAt: 2 }, 'B');
       await store.setActive(a.id);
@@ -765,7 +797,13 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect(lastState().suggestion).toBeUndefined();
     });
 
-    it('"Not now" hides it for this situation and it stays hidden after a restart', async () => {
+    it('is off by default, even when the active account is low', async () => {
+      await setup({});
+      await panelProvider.push();
+      expect(lastState().suggestion).toBeUndefined();
+    });
+
+    it('"Dismiss" hides it for this situation and it stays hidden after a restart', async () => {
       await setup();
       await panelProvider.push();
       const key = lastState().suggestion.key;
@@ -796,6 +834,28 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       useConfig({ suggestBestAccount: false });
       await panelProvider.push();
       expect(lastState().suggestion).toBeUndefined();
+    });
+
+    it('names the same account as Ctrl+Alt+S and the status bar when a pinned account ties', async () => {
+      const { a, b } = await setup();
+      const c = await store.upsertFromSnapshot({ values: { 'antigravityUnifiedStateSync.oauthToken': 'Q0ND' }, capturedAt: 3 }, 'C');
+      await store.updateQuota(c.id, q(90)); // same numbers as B
+      await state.update('switchyard.pinned', [c.id]);
+      useConfig({ suggestBestAccount: true, confirmBeforeSwitch: false });
+
+      await panelProvider.push();
+      expect(lastState().suggestion.accountId).toBe(c.id); // pinned wins the tie (it used to be B by email)
+
+      const quotaItem = (statusBar as any).quotaItem;
+      const firstLink = quotaItem.tooltip.value.match(/switchyard\.switchAccount\?([^)]+)\)/)?.[1];
+      expect(JSON.parse(decodeURIComponent(firstLink))).toEqual([c.id]);
+
+      const switchSpy = vi.fn(async () => ({ ok: true, mode: 'tokenSwap' as const }));
+      panelProvider.setSwitchEngine({ mode: 'tokenSwap', switchTo: switchSpy } as any);
+      await panelProvider.handleCycleNextAccount();
+      expect(switchSpy).toHaveBeenCalledWith(c.id);
+      expect(switchSpy).not.toHaveBeenCalledWith(b.id);
+      expect(a.id).not.toBe(c.id);
     });
 
     it('the message handler accepts dismissSuggestion', async () => {
@@ -907,6 +967,27 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect((panelProvider as any).history.get(a.id)).toHaveLength(0);
     });
 
+    it('marks a retained live reading as refresh failing when a fallback is rejected', async () => {
+      const { a } = await setup();
+      const reading = live(70);
+      reading.gemini.fiveHour = { remainingPercent: 55 };
+      await store.updateQuota(a.id, reading);
+      collector().getQuotaResult = vi.fn(async () => ({ quota: { ...live(50), source: 'vscdb' } }));
+
+      await panelProvider.refreshActiveQuota();
+
+      expect(lastState().quotaRefreshFailing).toBe(true);
+      expect(lastState().quotaError).toBeUndefined();
+      expect((await store.get(a.id))?.quota).toEqual(reading);
+
+      await (panelProvider as any).handleRefreshQuota(a.id);
+      expect(lastState().quotaError?.kind).toBe('request-failed');
+      collector().getQuotaResult = vi.fn(async () => ({ quota: live(65) }));
+      await panelProvider.refreshActiveQuota();
+      expect(lastState().quotaRefreshFailing).toBe(false);
+      expect(lastState().quotaError).toBeUndefined();
+    });
+
     it('pushes a trend once there is enough history, and drops it when the account is removed', async () => {
       const { a, b } = await setup();
       const now = Date.now();
@@ -987,6 +1068,148 @@ describe('ui/PanelProvider end-to-end (Phase 4)', () => {
       expect(saved).toBeDefined();
       expect(await store.activeId()).toBe(saved!.id);
       expect(state.get('switchyard.addingAccount')).toBeUndefined();
+    });
+  });
+
+  describe('save prompt for a signed-in account that is not saved', () => {
+    const EMAIL = 'unsaved@domain.com';
+    const promptCalls = () =>
+      vi
+        .mocked(vscode.window.showInformationMessage)
+        .mock.calls.filter((c) => String(c[0]).includes('Save to Switchyard?'));
+    const saveToasts = () =>
+      postedMessages.filter((m) => m.type === 'toast' && m.message.startsWith('Save '));
+    const clearToasts = () => postedMessages.filter((m) => m.type === 'toast' && m.message === '');
+    const handlerOf = (view: any) =>
+      vi.mocked(view.webview.onDidReceiveMessage).mock.calls[0]![0] as (m: any) => Promise<void>;
+    const answerPrompt = (answer: string | undefined) =>
+      vi.mocked(vscode.window.showInformationMessage).mockImplementation(((msg: string) =>
+        Promise.resolve(String(msg).includes('Save to Switchyard?') ? answer : undefined)) as any);
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    beforeEach(async () => {
+      vi.mocked(vscode.window.showInformationMessage).mockReset();
+      await writeSyntheticDb(dbPath, makeSyntheticSessionEntries({ email: EMAIL, plan: 'AI Pro' }));
+      postedMessages.length = 0;
+    });
+
+    afterEach(() => {
+      vi.mocked(vscode.window.showInformationMessage).mockReset();
+    });
+
+    it('asks once, not on every detection pass', async () => {
+      await panelProvider.detectAndRefresh();
+      await panelProvider.detectAndRefresh();
+      await panelProvider.detectAndRefresh();
+
+      expect(promptCalls()).toHaveLength(1);
+      expect(promptCalls()[0]!.slice(1)).toEqual(['Save Account', 'Ignore']);
+      expect(saveToasts()).toHaveLength(1);
+      expect((saveToasts()[0] as any).message).toBe(`Save ${EMAIL}?`);
+      // The account is still known as pending, so Save keeps working.
+      expect((panelProvider as any).pendingSnapshot).toBeDefined();
+    });
+
+    it('"Save Account" on the notification saves it', async () => {
+      answerPrompt('Save Account');
+      await panelProvider.detectAndRefresh();
+      await settle();
+      await settle();
+
+      const saved = await store.getByEmail(EMAIL);
+      expect(saved).toBeDefined();
+      expect(await store.activeId()).toBe(saved!.id);
+      expect(clearToasts().length).toBeGreaterThan(0);
+    });
+
+    it('"Ignore" is remembered after a restart and hides the panel toast', async () => {
+      answerPrompt('Ignore');
+      await panelProvider.detectAndRefresh();
+      await settle();
+
+      expect(state.get(IGNORED_DETECTED_KEY)).toEqual([EMAIL]);
+      expect(clearToasts()).toHaveLength(1);
+
+      // A new window / restart: same globalState, fresh PanelProvider.
+      vi.mocked(vscode.window.showInformationMessage).mockClear();
+      postedMessages.length = 0;
+      const again = new PanelProvider(fakeContext, store, new AuthDetector(dbPath), logger, statusBar);
+      again.resolveWebviewView(fakeWebviewView);
+      await again.detectAndRefresh();
+      await again.detectAndRefresh();
+
+      expect(promptCalls()).toHaveLength(0);
+      expect(saveToasts()).toHaveLength(0);
+      expect(await store.list()).toHaveLength(0);
+    });
+
+    it('closing the notification without choosing stores nothing', async () => {
+      answerPrompt(undefined);
+      await panelProvider.detectAndRefresh();
+      await settle();
+      expect(state.get(IGNORED_DETECTED_KEY)).toBeUndefined();
+    });
+
+    it('ignoring one account does not hide the prompt for another', async () => {
+      answerPrompt('Ignore');
+      await panelProvider.detectAndRefresh();
+      await settle();
+
+      await writeSyntheticDb(dbPath, makeSyntheticSessionEntries({ email: 'other@domain.com', plan: 'AI Pro' }));
+      await panelProvider.detectAndRefresh();
+
+      expect(promptCalls().map((c) => String(c[0]))).toEqual([
+        `Switchyard detected account: ${EMAIL}. Save to Switchyard?`,
+        'Switchyard detected account: other@domain.com. Save to Switchyard?',
+      ]);
+    });
+
+    it('a dismissed panel toast stays dismissed, but Save still works afterwards', async () => {
+      await panelProvider.detectAndRefresh();
+      const handler = handlerOf(fakeWebviewView);
+      await handler({ type: 'dismissToast' });
+      await panelProvider.detectAndRefresh();
+      await handler({ type: 'ready' });
+
+      expect(saveToasts()).toHaveLength(1);
+      expect(promptCalls()).toHaveLength(1);
+
+      await panelProvider.handleSaveDetected();
+      expect(await store.getByEmail(EMAIL)).toBeDefined();
+    });
+
+    it('a reloaded panel gets the toast again (the notification is not repeated)', async () => {
+      await panelProvider.detectAndRefresh();
+      await handlerOf(fakeWebviewView)({ type: 'ready' });
+
+      expect(saveToasts()).toHaveLength(2);
+      expect(promptCalls()).toHaveLength(1);
+    });
+
+    it('saving the account later forgets the earlier "Ignore"', async () => {
+      answerPrompt('Ignore');
+      await panelProvider.detectAndRefresh();
+      await settle();
+      expect(state.get(IGNORED_DETECTED_KEY)).toEqual([EMAIL]);
+
+      // e.g. "Switchyard: Add Account" from the Command Palette
+      await panelProvider.handleSaveDetected();
+
+      expect(await store.getByEmail(EMAIL)).toBeDefined();
+      expect(state.get(IGNORED_DETECTED_KEY)).toEqual([]);
+    });
+
+    it('keeps at most 20 ignored accounts, dropping the oldest', async () => {
+      const old = Array.from({ length: 20 }, (_, i) => `old${i}@domain.com`);
+      await state.update(IGNORED_DETECTED_KEY, old);
+      answerPrompt('Ignore');
+      await panelProvider.detectAndRefresh();
+      await settle();
+
+      const list = state.get<string[]>(IGNORED_DETECTED_KEY);
+      expect(list).toHaveLength(20);
+      expect(list[19]).toBe(EMAIL);
+      expect(list).not.toContain('old0@domain.com');
     });
   });
 

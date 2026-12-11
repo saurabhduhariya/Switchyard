@@ -2,18 +2,18 @@
   import type { AccountMeta, SwitchSuggestion } from '../../../src/shared/messages';
   import { accountDisplayName } from '../../../src/shared/quotaRules';
   import { postToHost } from '../lib/vscode';
-  import Icon from './Icon.svelte';
 
   interface Props {
     suggestion: SwitchSuggestion;
     /** The account being suggested. */
     target: AccountMeta;
+    hideEmail: boolean;
     disabled?: boolean;
   }
 
-  let { suggestion, target, disabled = false }: Props = $props();
+  let { suggestion, target, hideEmail, disabled = false }: Props = $props();
 
-  let name = $derived(accountDisplayName(target));
+  let name = $derived(accountDisplayName(target, hideEmail));
 
   function handleSwitch() {
     if (disabled) return;
@@ -27,12 +27,11 @@
 
 <div class="suggest" role="status" aria-live="polite">
   <div class="suggest-head">
-    <Icon name="sparkle" size={12} class="suggest-icon" />
-    <span class="suggest-title">Running low</span>
+    <span class="suggest-title">Quota on other accounts</span>
   </div>
   <p class="suggest-text">
-    <strong>{suggestion.lowText}</strong> on the active account.
-    <strong>{name}</strong> has
+    This account: <strong>{suggestion.lowText}</strong>.
+    <strong>{name}</strong>:
     <span
       class="better"
       title={suggestion.estimated
@@ -49,7 +48,7 @@
     >
       Switch to {name}
     </button>
-    <button class="btn ghost" onclick={handleDismiss} aria-label="Not now">Not now</button>
+    <button class="btn ghost" onclick={handleDismiss}>Dismiss</button>
   </div>
 </div>
 
@@ -65,9 +64,6 @@
   }
 
   .suggest-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
     color: var(--vscode-editorWarning-foreground, #cca700);
     font-size: 11px;
     font-weight: 700;

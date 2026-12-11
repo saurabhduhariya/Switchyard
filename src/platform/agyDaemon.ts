@@ -726,6 +726,33 @@ function cleanupDaemonDir(dir: string, killRecordedPid: boolean): void {
 }
 
 /**
+ * POSIX extended regex for `pkill -f` / `pgrep -f` that matches agy hub daemons only.
+ *
+ * - The program itself must be `agy` or `agy.exe` (optionally with a path). A shell running the
+ *   cleanup command, or an Antigravity IDE process that only has an `.../extensions/agy` path in
+ *   its arguments, does not match, so the IDE is never killed.
+ * - The arguments must include the hub flag, subcommand, or legacy hub port flag.
+ * - No `(?:` or other non-POSIX syntax: procps and BSD pkill reject it with exit code 2.
+ * - No single quotes, so it can be embedded in a single-quoted `sh -c` string.
+ */
+const AGY_HUB_ARGS = '( --[^ ]+)* ((--hub|hub)( |$)|--hub-port(=| |$))';
+export const AGY_HUB_PROCESS_PATTERN = `^([^ ]*/)?agy(\\.exe)?${AGY_HUB_ARGS}`;
+
+// A process listing flattens argv, so a path with spaces is ambiguous. Verify the process name
+// before matching that wider path form, keeping unrelated commands out of the fallback.
+export const AGY_HUB_SPACED_PATH_PATTERN = `^/([^ /]+/)*[^ /]+( [^ /]+)+/([^ /]+( [^ /]+)*/)*agy(\\.exe)?${AGY_HUB_ARGS}`;
+const AGY_HUB_SPACED_PATH_CLEANUP =
+  "for pid in $(pgrep -x 'agy(\\.exe)?' 2>/dev/null); do " +
+  `if ps -p "$pid" -o args= 2>/dev/null | grep -Eq '${AGY_HUB_SPACED_PATH_PATTERN}'; then ` +
+  'kill -9 "$pid" 2>/dev/null || true; fi; done';
+
+/** Shell command run inside a WSL distro to stop its agy hub and remove its cached state. */
+export const WSL_AGY_HUB_CLEANUP_SCRIPT =
+  `pkill -9 -f '${AGY_HUB_PROCESS_PATTERN}' 2>/dev/null || true; ` +
+  `${AGY_HUB_SPACED_PATH_CLEANUP}; ` +
+  'rm -f "$HOME/.gemini/antigravity/daemon/hub_"*.json "$HOME/.gemini/antigravity/user_status.json" "$HOME/.gemini/antigravity/agyhub_summaries_proto.pb" 2>/dev/null || true';
+
+/**
  * Terminates all running agy hub daemon processes and cleans up hub_<port>.json files
  * so that Antigravity spawns a fresh agy hub reading the new OS Keychain credentials.
  */
@@ -762,7 +789,13 @@ export function killAgyHubDaemon(options?: AgyDaemonWslOptions): void {
   }
   if (process.platform !== 'win32') {
     try {
-      child_process.execFileSync('pkill', ['-9', '-f', 'agy.*(?:--hub| hub)'], {
+      child_process.execFileSync('pkill', ['-9', '-f', AGY_HUB_PROCESS_PATTERN], {
+        stdio: 'ignore',
+        timeout: 2000,
+      });
+    } catch {}
+    try {
+      child_process.execFileSync('sh', ['-c', AGY_HUB_SPACED_PATH_CLEANUP], {
         stdio: 'ignore',
         timeout: 2000,
       });
@@ -800,7 +833,7 @@ export function killAgyHubDaemon(options?: AgyDaemonWslOptions): void {
             '-e',
             'sh',
             '-c',
-            "pkill -9 -f 'agy.*(--hub| hub)' 2>/dev/null || true; rm -f \"$HOME/.gemini/antigravity/daemon/hub_\"*.json \"$HOME/.gemini/antigravity/user_status.json\" \"$HOME/.gemini/antigravity/agyhub_summaries_proto.pb\" 2>/dev/null || true",
+            WSL_AGY_HUB_CLEANUP_SCRIPT,
           ],
           { stdio: 'ignore', windowsHide: true, timeout: 4000 }
         );

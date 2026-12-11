@@ -186,14 +186,35 @@ describe('statusBarModel', () => {
     expect(idleBurnMode.quotaItem.text).toBe('$(pulse) Gem 84% · Cld 42% (0%/h)');
   });
 
-  it('computes dynamic warning (<=15%) and error (0%) severities while respecting Starter tiers and passed resets', () => {
+  it('computes warning (<=10%, the shared "low" level) and error (0%) severities while respecting Starter tiers and passed resets', () => {
     const warnAcc: AccountMeta = {
       ...PRO_ACTIVE,
-      quota: makeQuota({ gw: 80, g5: 15, cw: 90, c5: 90 }),
+      quota: makeQuota({ gw: 80, g5: 10, cw: 90, c5: 90 }),
     };
     const warnRes = buildStatusBarPresentation([warnAcc], 'acc-1', false, { now: NOW });
     expect(warnRes.quotaItem.severity).toBe('warning');
-    expect(warnRes.quotaItem.text).toBe('$(pulse) Gem 15% · Cld 90%');
+    expect(warnRes.quotaItem.text).toBe('$(pulse) Gem 10% · Cld 90%');
+    expect(warnRes.tooltipMarkdown).toContain('$(warning)');
+
+    // The tooltip says how fresh the numbers are, worded like the active card.
+    expect(warnRes.tooltipMarkdown).toContain('$(history) _Live_');
+    const fromDb = buildStatusBarPresentation(
+      [{ ...PRO_ACTIVE, quota: { ...makeQuota({ gw: 80, g5: 50, cw: 90, c5: 90 }), source: 'vscdb', updatedAt: NOW - 7 * 60_000 } }],
+      'acc-1',
+      false,
+      { now: NOW }
+    );
+    expect(fromDb.tooltipMarkdown).toContain('$(history) _Updated 7m ago \\(from IDE database\\)_');
+
+    // 11% is amber in the panel but not low, so the status bar stays plain.
+    const amberAcc: AccountMeta = {
+      ...PRO_ACTIVE,
+      quota: makeQuota({ gw: 80, g5: 11, cw: 90, c5: 90 }),
+    };
+    const amberRes = buildStatusBarPresentation([amberAcc], 'acc-1', false, { now: NOW });
+    expect(amberRes.quotaItem.severity).toBe('none');
+    expect(amberRes.tooltipMarkdown).not.toContain('$(warning)');
+    expect(amberRes.tooltipMarkdown).not.toContain('$(error)');
 
     const errAcc: AccountMeta = {
       ...PRO_ACTIVE,
@@ -225,6 +246,7 @@ describe('statusBarModel', () => {
     const starterRes = buildStatusBarPresentation([starterAcc], 'acc-1', false, { now: NOW });
     expect(starterRes.quotaItem.severity).toBe('none');
     expect(starterRes.tooltipMarkdown).toContain('| **Gemini** | 65% | — |');
+    expect(starterRes.tooltipMarkdown).not.toContain('Claude + GPT');
 
     // Reset already passed on stale reading -> estimated ~100%, so not error
     const refilled: AccountMeta = {
@@ -274,7 +296,7 @@ describe('StatusBar VS Code Adapter', () => {
 
     const warnAcc: AccountMeta = {
       ...PRO_ACTIVE,
-      quota: makeQuota({ gw: 12, g5: 50, cw: 80, c5: 80 }),
+      quota: makeQuota({ gw: 10, g5: 50, cw: 80, c5: 80 }),
     };
     sb.update([warnAcc, WORK_OTHER], 'acc-1', false, { mode: 'quota', now: NOW });
 

@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import { KEYS } from '../constants';
+import { isExplicitPaidPro, tierSpec } from '../shared/quotaRules';
 import { AccountIdentity } from './types';
 
 export interface ProtobufField {
@@ -383,13 +384,20 @@ export function extractTierFromProtobuf(buf: Buffer): UserTierInfo | undefined {
   return undefined;
 }
 
+/** Canonical names for tiers that need more detail than the legacy plan labels. */
+export function formatExplicitPlanFromTier({ id, name }: UserTierInfo): string | undefined {
+  if (isExplicitPaidPro(name) || isExplicitPaidPro(id)) return 'Google AI Pro (Paid)';
+  return [tierSpec(name), tierSpec(id)].find((spec) => spec?.id === 'proTrial' || spec?.id === 'plus')?.label;
+}
+
 /**
  * Normalizes userTier id and name into a human-readable plan name.
  */
 export function formatPlanFromTier(tier: UserTierInfo): string | undefined {
+  const explicitPlan = formatExplicitPlanFromTier(tier);
+  if (explicitPlan) return explicitPlan;
   const id = tier.id?.toLowerCase();
   const name = tier.name;
-
   if (id === 'free-tier' || id === 'starter-tier' || name?.toLowerCase().includes('starter') || name?.toLowerCase().includes('free')) {
     return 'Antigravity Starter';
   }
@@ -456,6 +464,8 @@ export function extractPlanFromBuffer(buf: Buffer): string | undefined {
 }
 
 function findPlanInString(text: string): string | undefined {
+  const explicitPlan = text.match(/\b(?:Google AI Pro \((?:Paid|Trial|Free Trial)\)|Google AI Plus|g1-(?:pro-trial|plus)-tier)\b\)?/i)?.[0];
+  if (explicitPlan) return formatPlanFromTier({ name: explicitPlan });
   if (/\b(?:free-tier|starter-tier|Antigravity Starter(?:\s+Quota)?|Starter Quota)\b/i.test(text)) {
     return 'Antigravity Starter';
   }

@@ -9,6 +9,7 @@ import {
   formatTteShort,
   formatPacingBucketLabel,
   compactTierBadge,
+  describeQuotaFreshness,
 } from '../../src/shared/formatQuota';
 
 describe('formatQuota', () => {
@@ -82,11 +83,69 @@ describe('formatQuota', () => {
     });
   });
 
-  describe('formatCompactAge', () => {
-    it('returns "Live" when isLive is true', () => {
-      expect(formatCompactAge(Date.now() - 10_000, true)).toBe('Live');
+  describe('describeQuotaFreshness (same wording on cards and in the status bar)', () => {
+    const NOW = Date.parse('2026-11-30T12:00:00Z');
+    const MIN = 60_000;
+
+    it('says "No reading yet" without a quota, never "Live"', () => {
+      expect(describeQuotaFreshness(undefined, { isActive: true, now: NOW })).toMatchObject({
+        text: 'No reading yet',
+        stale: false,
+        warn: false,
+      });
+      expect(describeQuotaFreshness(undefined, { isActive: false, now: NOW }).text).toBe('No reading yet');
+      expect(describeQuotaFreshness(undefined, { isActive: true, readFailing: true, now: NOW }).warn).toBe(true);
     });
 
+    it('says "Live" only for a fresh live read of the signed-in account', () => {
+      expect(describeQuotaFreshness({ updatedAt: NOW - 30_000, source: 'live' }, { isActive: true, now: NOW })).toMatchObject({
+        text: 'Live',
+        warn: false,
+      });
+      expect(describeQuotaFreshness({ updatedAt: NOW - 2 * MIN, source: 'live' }, { isActive: true, now: NOW }).text).toBe(
+        'Updated 2m ago'
+      );
+    });
+
+    it('marks database-fallback readings and failing reads on the signed-in account', () => {
+      expect(describeQuotaFreshness({ updatedAt: NOW - 30_000, source: 'vscdb' }, { isActive: true, now: NOW })).toMatchObject({
+        text: 'Updated just now (from IDE database)',
+        warn: true,
+      });
+      const failing = describeQuotaFreshness(
+        { updatedAt: NOW - 7 * MIN, source: 'live' },
+        { isActive: true, readFailing: true, now: NOW }
+      );
+      expect(failing.text).toBe('Updated 7m ago (refresh failing)');
+      expect(failing.detail).toContain('failing');
+      expect(
+        describeQuotaFreshness({ updatedAt: NOW - 7 * MIN, source: 'vscdb' }, { isActive: true, readFailing: true, now: NOW })
+          .text
+      ).toBe('Updated 7m ago (from IDE database, refresh failing)');
+      // A fresh live read while the latest refresh fails is not "Live" either.
+      expect(
+        describeQuotaFreshness({ updatedAt: NOW - 10_000, source: 'live' }, { isActive: true, readFailing: true, now: NOW })
+          .text
+      ).toBe('Updated just now (refresh failing)');
+    });
+
+    it('says "Checked …" for other accounts and flags them as stale after 24 hours', () => {
+      const fresh = describeQuotaFreshness({ updatedAt: NOW - 3 * 60 * MIN, source: 'live' }, { isActive: false, now: NOW });
+      expect(fresh).toMatchObject({ text: 'Checked 3h ago', stale: false, warn: false });
+      expect(fresh.detail).toBe('Quota checked 3h ago.');
+
+      const old = describeQuotaFreshness({ updatedAt: NOW - 25 * 60 * MIN, source: 'live' }, { isActive: false, now: NOW });
+      expect(old).toMatchObject({ text: 'Checked 1d 1h ago', stale: true, warn: true });
+      expect(old.detail).toContain('may be out of date');
+    });
+
+    it('marks a signed-in reading older than a day as stale', () => {
+      const r = describeQuotaFreshness({ updatedAt: NOW - 26 * 60 * MIN, source: 'live' }, { isActive: true, now: NOW });
+      expect(r).toMatchObject({ text: 'Updated 1d 2h ago', stale: true, warn: true });
+    });
+  });
+
+  describe('formatCompactAge', () => {
     it('returns "Unknown" when timestamp is undefined', () => {
       expect(formatCompactAge(undefined)).toBe('Unknown');
     });

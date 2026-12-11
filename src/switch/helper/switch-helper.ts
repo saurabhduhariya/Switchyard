@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fingerprint } from '../../accounts/identity';
 import { KEYS } from '../../constants';
-import { createBackup, restoreBackup } from '../../db/backup';
+import { createBackup, normalizeBackupRetention, pruneBackups, restoreBackup } from '../../db/backup';
 import { deleteKeys, readKeys, writeKeys } from '../../db/StateDb';
 import { killAgyHubDaemon } from '../../platform/agyDaemon';
 import { isProcessAlive } from '../../platform/ide';
@@ -14,6 +14,8 @@ import {
   writeKeychainToken,
 } from '../../platform/keychain';
 import { SwitchJob, SwitchResultFile } from '../job';
+import { LOG_REDACTION } from '../../util/logger';
+import { redact } from '../../util/redact';
 
 export interface WaitForExitOptions {
   timeoutMs?: number;
@@ -64,7 +66,7 @@ function appendHelperLog(logFile: string | undefined, level: 'INFO' | 'WARN' | '
         fs.truncateSync(logFile, 0);
       }
     } catch {}
-    fs.appendFileSync(logFile, `${new Date().toISOString()} [${level}] ${message}\n`, {
+    fs.appendFileSync(logFile, `${new Date().toISOString()} [${level}] ${redact(message, LOG_REDACTION)}\n`, {
       mode: 0o600,
     });
   } catch {}
@@ -94,9 +96,9 @@ export async function runHelper(jobPathArg?: string): Promise<SwitchResultFile> 
   const log = (level: 'INFO' | 'WARN' | 'ERROR', message: string) => {
     appendHelperLog(job.logFile, level, message);
     if (level === 'ERROR') {
-      console.error(message);
+      console.error(redact(message, LOG_REDACTION));
     } else if (level === 'WARN') {
-      console.warn(message);
+      console.warn(redact(message, LOG_REDACTION));
     }
   };
 
@@ -226,6 +228,20 @@ export async function runHelper(jobPathArg?: string): Promise<SwitchResultFile> 
     result.ok = true;
     result.switchedAt = Date.now();
     log('INFO', 'Token swap completed successfully');
+
+    // Only after success: a failed run still needs its backup for the rollback below.
+    // A pruning problem must never turn a good switch into a failed one, so it has its own try.
+    if (job.keepBackups !== undefined && job.backupDir && backupInfo) {
+      try {
+        const keep = normalizeBackupRetention(job.keepBackups);
+        const removed = await pruneBackups(job.backupDir, keep);
+        if (removed.length > 0) {
+          log('INFO', `Removed ${removed.length} old backup(s), keeping ${keep}`);
+        }
+      } catch (pruneErr) {
+        log('WARN', `Could not remove old backups: ${pruneErr instanceof Error ? pruneErr.message : String(pruneErr)}`);
+      }
+    }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     log('ERROR', `Switchyard Helper Error: ${msg}`);

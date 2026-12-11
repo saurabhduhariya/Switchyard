@@ -5,11 +5,20 @@ import { AuthDetector } from '../accounts/AuthDetector';
 import { createAccountId, Snapshot } from '../accounts/types';
 import { CaptureManager } from '../capture/CaptureManager';
 import { CAPTURE_DETECTED_TTL_MS } from '../constants';
+import { normalizeBackupRetention } from '../db/backup';
 import { selectNextCarouselAccount } from '../shared/accountCarousel';
 import { suggestBestAccount } from '../shared/quotaSuggest';
 
 export const DISMISSED_SUGGESTIONS_KEY = 'switchyard.dismissedSuggestions';
 const DISMISSED_SUGGESTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Emails (lower case) of signed-in accounts the user chose "Ignore" for, newest last. */
+export const IGNORED_DETECTED_KEY = 'switchyard.ignoredDetectedAccounts';
+const IGNORED_DETECTED_MAX = 20;
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
 
 /** Longest we wait for a last quota read before switching accounts. */
 const QUOTA_BEFORE_SWITCH_TIMEOUT_MS = 2500;
@@ -24,7 +33,9 @@ import type {
   ToWebview,
 } from '../shared/messages';
 import { Logger } from '../util/logger';
+import { Mutex } from '../util/mutex';
 import { StatusBar } from './StatusBar';
+import { checkWebviewSetting, describeKeyForLog } from './webviewSettings';
 import { SwitchEngine } from '../switch/SwitchEngine';
 import { describeQuotaError, QuotaCollector } from '../quota/QuotaCollector';
 import { BurnRateAnalyzer } from '../quota/BurnRateAnalyzer';
@@ -35,6 +46,14 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
 
   private pendingSnapshot?: Snapshot;
+  /** Normalised email of the signed-in account that is not saved yet. */
+  private pendingEmailKey?: string;
+  /** Unsaved accounts that already got the native "Save to Switchyard?" notification this session. */
+  private readonly savePromptedKeys = new Set<string>();
+  /** Unsaved accounts whose panel toast the user dismissed this session. */
+  private readonly toastDismissedKeys = new Set<string>();
+  /** Account the panel toast is currently showing for (reset when the panel reloads). */
+  private toastShownKey?: string;
   private lastDetectedHash?: string;
   private lastSnapshotUpdateMap = new Map<string, number>();
   private _detecting = false;
@@ -47,6 +66,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   /** Set once reading the signed-in account's quota keeps failing (or the user asked for a retry). */
   private quotaError?: QuotaErrorState;
   private quotaFailures = 0;
+  private readonly quotaReadMutex = new Mutex();
   private quotaAccountId?: string;
   private quotaTimer?: NodeJS.Timeout;
   private captureManager?: CaptureManager;
@@ -93,6 +113,8 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       try {
         switch (msg.type) {
           case 'ready':
+            // A reloaded panel has lost its toast; let the next detection post it again.
+            this.toastShownKey = undefined;
             await this.push();
             await this.detectAndRefresh();
             break;
@@ -148,6 +170,10 @@ export class PanelProvider implements vscode.WebviewViewProvider {
           case 'dismissToast':
             // Only clear pendingSnapshot on explicit dismiss (NOT on save)
             this.pendingSnapshot = undefined;
+            if (this.pendingEmailKey) {
+              this.toastDismissedKeys.add(this.pendingEmailKey);
+            }
+            this.toastShownKey = undefined;
             break;
 
           case 'openSettings':
@@ -159,8 +185,17 @@ export class PanelProvider implements vscode.WebviewViewProvider {
             break;
 
           case 'updateSetting': {
+            // Only the settings the panel has controls for, with valid values (see webviewSettings.ts).
+            const checked = checkWebviewSetting(msg.key, msg.value);
+            if (!checked.ok) {
+              this.logger.warn(
+                `Ignored a settings change from the panel for "${describeKeyForLog(msg.key)}": ${checked.reason}`
+              );
+              await this.push(); // re-send the real values so the panel shows them again
+              break;
+            }
             const config = vscode.workspace.getConfiguration('switchyard');
-            await config.update(msg.key, msg.value, vscode.ConfigurationTarget.Global);
+            await config.update(checked.key, checked.value, vscode.ConfigurationTarget.Global);
             await this.push();
             break;
           }
@@ -236,7 +271,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     const mode = config.get<'profile' | 'tokenSwap'>('mode', 'tokenSwap');
     const addAccountMethod = config.get<'sideWindow' | 'signOutRestart'>('addAccountMethod', 'sideWindow');
     const confirmBeforeSwitch = config.get<boolean>('confirmBeforeSwitch', true);
-    const backupRetention = config.get<number>('backupRetention', 5);
+    const backupRetention = normalizeBackupRetention(config.get('backupRetention'));
 
     const pinnedIds = this.getPinnedIds();
     const accounts = rawAccounts.map((acc) => ({
@@ -254,9 +289,12 @@ export class PanelProvider implements vscode.WebviewViewProvider {
 
     const quotaError =
       this.quotaError && this.quotaError.accountId === activeId ? this.quotaError : undefined;
+    const quotaRefreshFailing = this.quotaAccountId === activeId && this.quotaFailures > 0;
 
-    const suggestion = config.get<boolean>('suggestBestAccount', true)
-      ? this.computeSuggestion(rawAccounts, activeId)
+    // Pass the accounts with pins, so the hint ranks them exactly like Ctrl+Alt+S and the tooltip.
+    // Off by default (package.json): it is a note about other accounts, shown only when asked for.
+    const suggestion = config.get<boolean>('suggestBestAccount', false)
+      ? this.computeSuggestion(accounts, activeId)
       : undefined;
 
     let addAccountGuide: AddAccountGuideState | undefined;
@@ -298,6 +336,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       suggestion,
       trends: Object.keys(trends).length > 0 ? trends : undefined,
       quotaError,
+      quotaRefreshFailing,
       captureSession: captureSession ? {
         state: captureSession.state,
         detectedEmail: captureSession.detectedEmail,
@@ -323,6 +362,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       burnRates,
       pacing,
       quotaError,
+      quotaRefreshFailing,
     });
     void vscode.commands.executeCommand('setContext', 'switchyard.hasAccounts', accounts.length > 0);
   }
@@ -475,6 +515,8 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       if (matched) {
         this.dismissedSignOutBanner = false;
         this.pendingSnapshot = undefined;
+        this.pendingEmailKey = undefined;
+        await this.clearSavePrompt(matched.email);
         await this.ctx.globalState?.update('switchyard.addingAccount', undefined);
 
         if (!identity.email && matched.email) {
@@ -535,25 +577,41 @@ export class PanelProvider implements vscode.WebviewViewProvider {
 
         this.pendingSnapshot = snapshot;
         const emailDisplay = identity.email;
-        const candidateId = createAccountId(identity.email);
+        const emailKey = normalizeEmail(identity.email);
+        this.pendingEmailKey = emailKey;
 
         await this.store.setActive(undefined);
 
-        await this.view?.webview.postMessage({
-          type: 'toast',
-          message: `Save ${emailDisplay}?`,
-          accountId: candidateId,
-        });
-
-        void vscode.window.showInformationMessage(
-          `Switchyard detected account: ${emailDisplay}. Save to Switchyard?`,
-          'Save Account',
-          'Ignore'
-        ).then(async (selection) => {
-          if (selection === 'Save Account') {
-            await this.handleSaveDetected();
+        // Detection runs every few seconds: offer to save each unsaved account once, not on every pass.
+        if (!this.isSaveIgnored(emailKey)) {
+          if (!this.toastDismissedKeys.has(emailKey) && this.toastShownKey !== emailKey) {
+            this.toastShownKey = emailKey;
+            await this.view?.webview.postMessage({
+              type: 'toast',
+              message: `Save ${emailDisplay}?`,
+              accountId: createAccountId(identity.email),
+            });
           }
-        });
+
+          if (!this.savePromptedKeys.has(emailKey)) {
+            this.savePromptedKeys.add(emailKey);
+            void Promise.resolve(
+              vscode.window.showInformationMessage(
+                `Switchyard detected account: ${emailDisplay}. Save to Switchyard?`,
+                'Save Account',
+                'Ignore'
+              )
+            )
+              .then(async (selection) => {
+                if (selection === 'Save Account') {
+                  await this.handleSaveDetected();
+                } else if (selection === 'Ignore') {
+                  await this.ignoreDetected(emailKey);
+                }
+              })
+              .catch((err) => this.logger.warn('Save-account prompt failed:', err));
+          }
+        }
       }
 
       await this.push();
@@ -572,20 +630,18 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   }
 
   private quotaErrorSignature(): string {
-    return this.quotaError ? `${this.quotaError.accountId}:${this.quotaError.kind}` : '';
+    return `${this.quotaAccountId}:${this.quotaFailures > 0}:${this.quotaError?.kind ?? ''}`;
   }
 
   /** Stores a fresh reading and, when it was accepted, adds it to the account's quota history. */
-  private async saveQuota(accountId: string, quota: AccountQuotaSummary): Promise<void> {
-    await this.store.updateQuota(accountId, quota);
-    // Only live reads are history: the database fallback can hold old numbers. The store may also
-    // have refused the reading (wrong plan), so check that it is the one that was kept.
-    if (quota.source !== 'live') return;
-    const saved = await this.store.get(accountId);
-    if (saved?.quota?.updatedAt === quota.updatedAt) {
+  private async saveQuota(accountId: string, quota: AccountQuotaSummary): Promise<boolean> {
+    const saved = await this.store.updateQuota(accountId, quota);
+    // The database fallback can hold old numbers.
+    if (saved && quota.source === 'live') {
       await this.history.record(accountId, quota);
       await this.burnAnalyzer.record(accountId, quota);
     }
+    return saved;
   }
 
   /**
@@ -594,6 +650,11 @@ export class PanelProvider implements vscode.WebviewViewProvider {
    * it is only shown after a second failure, or straight away when the user pressed Retry.
    */
   private async readQuota(accountId: string, userRequested: boolean): Promise<boolean> {
+    return this.quotaReadMutex.runExclusive(() => this.readActiveQuota(accountId, userRequested));
+  }
+
+  private async readActiveQuota(accountId: string, userRequested: boolean): Promise<boolean> {
+    if ((await this.store.activeId()) !== accountId) return false;
     if (this.quotaAccountId !== accountId) {
       this.quotaAccountId = accountId;
       this.quotaFailures = 0;
@@ -603,13 +664,14 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     let error = describeQuotaError('no-data');
     try {
       const result = await this.quotaCollector.getQuotaResult(this.detector?.databasePath);
-      if (result.quota) {
-        await this.saveQuota(accountId, result.quota);
+      if ((await this.store.activeId()) !== accountId) return false;
+      if (result.quota && await this.saveQuota(accountId, result.quota)) {
         this.quotaFailures = 0;
         this.quotaError = undefined;
         return true;
       }
       if (result.error) error = result.error;
+      else if (result.quota) error = describeQuotaError('request-failed');
     } catch (err) {
       this.logger.debug('Quota read failed:', err);
       error = describeQuotaError('request-failed');
@@ -686,6 +748,46 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   /**
    * Saves the detected unsaved session when the user clicks 'Save' on the toast.
    */
+  private getIgnoredDetected(): string[] {
+    const raw = this.ctx.globalState?.get<unknown>(IGNORED_DETECTED_KEY, []);
+    return Array.isArray(raw) ? raw.filter((e): e is string => typeof e === 'string') : [];
+  }
+
+  private isSaveIgnored(emailKey: string): boolean {
+    return this.getIgnoredDetected().includes(emailKey);
+  }
+
+  /** "Ignore" on the save prompt: stop offering to save this account, also after a restart. */
+  private async ignoreDetected(emailKey: string): Promise<void> {
+    const next = [...this.getIgnoredDetected().filter((e) => e !== emailKey), emailKey].slice(-IGNORED_DETECTED_MAX);
+    await this.ctx.globalState?.update(IGNORED_DETECTED_KEY, next);
+    this.toastDismissedKeys.add(emailKey);
+    if (this.toastShownKey === emailKey) {
+      this.toastShownKey = undefined;
+      await this.view?.webview.postMessage({ type: 'toast', message: '' });
+    }
+  }
+
+  /**
+   * A saved account is signed in: hide any "Save …?" toast (that login is gone or now saved)
+   * and forget an earlier "Ignore" for this email, so it is offered again if it is ever removed.
+   */
+  private async clearSavePrompt(email: string | undefined): Promise<void> {
+    if (this.toastShownKey !== undefined) {
+      this.toastShownKey = undefined;
+      await this.view?.webview.postMessage({ type: 'toast', message: '' });
+    }
+    if (!email) return;
+    const key = normalizeEmail(email);
+    const ignored = this.getIgnoredDetected();
+    if (ignored.includes(key)) {
+      await this.ctx.globalState?.update(
+        IGNORED_DETECTED_KEY,
+        ignored.filter((e) => e !== key)
+      );
+    }
+  }
+
   public async handleSaveDetected(): Promise<void> {
     this.logger.info('Handling saveDetected request...');
 
@@ -722,6 +824,8 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     this.lastDetectedHash = contentHash;
     this.lastSnapshotUpdateMap.set(meta.id, Date.now());
     this.pendingSnapshot = undefined;
+    this.pendingEmailKey = undefined;
+    await this.clearSavePrompt(meta.email);
     await this.push();
 
     this.logger.info(`Successfully saved account: ${meta.email}`);
@@ -1017,7 +1121,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** The hint to show, unless the user already said "Not now" for this exact situation. */
+  /** The note to show, unless the user already dismissed it for this exact situation. */
   private computeSuggestion(
     accounts: AccountMeta[],
     activeId: string | undefined
@@ -1028,7 +1132,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     return dismissed[suggestion.key] === undefined ? suggestion : undefined;
   }
 
-  /** Remembers "Not now" for this exact situation; a new reset or a different best account shows it again. */
+  /** Remembers "Dismiss" for this exact situation; a new reset or a different best account shows it again. */
   public async handleDismissSuggestion(key: string): Promise<void> {
     const now = Date.now();
     const stored = this.ctx.globalState?.get<Record<string, number>>(DISMISSED_SUGGESTIONS_KEY, {}) ?? {};

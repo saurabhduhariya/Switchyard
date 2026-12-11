@@ -3,8 +3,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { TRUSTED_STATUS_BAR_COMMANDS } from '../../src/shared/statusBarModel';
 import type { StatusBarMode } from '../../src/shared/messages';
+import { checkWebviewSetting, WEBVIEW_SETTABLE } from '../../src/ui/webviewSettings';
+import { BACKUP_RETENTION } from '../../src/constants';
 
 interface Manifest {
+  version: string;
   contributes: {
     commands: Array<{ command: string; title: string }>;
     keybindings?: Array<{ command: string; key: string; mac?: string }>;
@@ -13,6 +16,8 @@ interface Manifest {
       properties: Record<
         string,
         {
+          type?: string;
+          scope?: string;
           default?: unknown;
           enum?: string[];
           enumDescriptions?: string[];
@@ -37,6 +42,16 @@ const viewFocusCommands = Object.values(manifest.contributes.views)
 
 // Keep in sync with StatusBarMode in src/shared/messages.ts.
 const STATUS_BAR_MODES: readonly StatusBarMode[] = ['minimal', 'quota', 'compactGraph', 'burnRate'];
+
+it('keeps the extension, webview, and lockfile release versions in sync', () => {
+  const webview = JSON.parse(fs.readFileSync(path.join(root, 'webview/package.json'), 'utf8'));
+  expect(webview.version).toBe(manifest.version);
+  for (const file of ['package-lock.json', 'webview/package-lock.json']) {
+    const lock = JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+    expect(lock.version, file).toBe(manifest.version);
+    expect(lock.packages[''].version, file).toBe(manifest.version);
+  }
+});
 
 describe('package.json contributions', () => {
   it('registers every contributed command and contributes every registered one', () => {
@@ -110,4 +125,91 @@ describe('setting descriptions', () => {
       }
     }
   });
+});
+
+describe('settings the panel may change (F8)', () => {
+  const props = manifest.contributes.configuration.properties;
+  const settingsView = fs.readFileSync(path.join(root, 'webview/src/components/SettingsView.svelte'), 'utf8');
+  const sentKeys = [...settingsView.matchAll(/type: 'updateSetting', key: '([^']+)'/g)].map((m) => m[1]);
+
+  it('allows exactly the keys SettingsView sends', () => {
+    expect(sentKeys.length).toBeGreaterThan(0);
+    expect([...new Set(sentKeys)].sort()).toEqual(Object.keys(WEBVIEW_SETTABLE).sort());
+  });
+
+  it('matches package.json for every allowed key, and accepts its default', () => {
+    for (const [key, rule] of Object.entries(WEBVIEW_SETTABLE)) {
+      const prop = props[`switchyard.${key}`];
+      expect(prop, key).toBeDefined();
+      if (rule === 'boolean') expect(prop!.type, key).toBe('boolean');
+      else if (Array.isArray(rule)) expect([...rule].sort(), key).toEqual([...(prop!.enum ?? [])].sort());
+      else expect(prop!.type, key).toBe('number');
+      expect(checkWebviewSetting(key, prop!.default).ok, key).toBe(true);
+    }
+  });
+
+  it('never allows the settings that launch programs or change the sign-in window', () => {
+    for (const key of ['executablePath', 'captureWindowArgs', 'captureWindowDisabledExtensions']) {
+      expect(props[`switchyard.${key}`], key).toBeDefined();
+      expect(Object.keys(WEBVIEW_SETTABLE)).not.toContain(key);
+    }
+  });
+});
+
+describe('Stage 1 settings and wording (E1, W2 to W4)', () => {
+  const props = manifest.contributes.configuration.properties as Record<string, Record<string, unknown>>;
+
+  it('limits backupRetention to the same range the code enforces', () => {
+    const p = props['switchyard.backupRetention']!;
+    expect([p.default, p.minimum, p.maximum]).toEqual([BACKUP_RETENTION.default, BACKUP_RETENTION.min, BACKUP_RETENTION.max]);
+    expect(p.scope).toBe('machine');
+  });
+
+  it('renames Cycle to Next Best Account but keeps its id and keybinding', () => {
+    const cmd = manifest.contributes.commands.find((c) => c.command === 'switchyard.cycleNextAccount');
+    expect(cmd?.title).toBe('Switchyard: Switch to Next Account');
+    const binding = manifest.contributes.keybindings?.find((b) => b.command === 'switchyard.cycleNextAccount');
+    expect([binding?.key, binding?.mac]).toEqual(['ctrl+alt+s', 'cmd+alt+s']);
+  });
+
+  it('turns the quota note off by default', () => {
+    expect(props['switchyard.suggestBestAccount']!.default).toBe(false);
+  });
+
+  it('no longer describes profile mode as side by side', () => {
+    const texts = [
+      String(props['switchyard.mode']!.description),
+      fs.readFileSync(path.join(root, 'README.md'), 'utf8'),
+      fs.readFileSync(path.join(root, 'webview/src/components/SettingsView.svelte'), 'utf8'),
+    ];
+    for (const t of texts) expect(t).not.toMatch(/side[- ]by[- ]side/i);
+    expect(String(props['switchyard.mode']!.description)).toContain('keep work and personal accounts apart');
+  });
+
+  it('has the README section on Google terms, with the forum links', () => {
+    const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+    const section = readme.slice(readme.indexOf("## Switching and Google's terms"), readme.indexOf('## Disclaimer'));
+    expect(section.length).toBeGreaterThan(100);
+    for (const id of ['174378', '201389', '191689', '200536']) expect(section).toContain(id);
+    expect(section).toContain('never switches accounts on its own');
+  });
+});
+
+describe('panel defaults match package.json (F9)', () => {
+  const store = fs.readFileSync(path.join(root, 'webview/src/stores/app.svelte.ts'), 'utf8');
+  /** 'tokenSwap' -> "tokenSwap", true -> true, 5 -> 5 */
+  const literal = (s: string): unknown => JSON.parse(s.trim().replace(/^'(.*)'$/, '"$1"'));
+
+  it.each(['mode', 'addAccountMethod', 'statusBarMode', 'maskEmails', 'confirmBeforeSwitch', 'backupRetention'])(
+    '%s starts with the package.json default and falls back to it',
+    (key) => {
+      const expected = manifest.contributes.configuration.properties[`switchyard.${key}`]!.default;
+      const initial = store.match(new RegExp(`let ${key} = \\$state(?:<[^>]+>)?\\(([^)]+)\\);`))?.[1];
+      const fallback = store.match(new RegExp(`${key} = data\\.${key} \\?\\? ([^;]+);`))?.[1];
+      expect(initial, 'initial value').toBeDefined();
+      expect(fallback, 'fallback value').toBeDefined();
+      expect(literal(initial!), 'initial value').toEqual(expected);
+      expect(literal(fallback!), 'fallback value').toEqual(expected);
+    }
+  );
 });

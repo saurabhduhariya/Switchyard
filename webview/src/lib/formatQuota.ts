@@ -1,5 +1,5 @@
 export {
-  formatCompactAge,
+  describeQuotaFreshness,
   formatCountdown,
   formatPercentage,
   formatPercentShort,

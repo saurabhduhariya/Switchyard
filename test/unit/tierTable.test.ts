@@ -2,16 +2,114 @@ import { describe, expect, it } from 'vitest';
 import type { AccountQuotaSummary } from '../../src/shared/messages';
 import {
   DEFAULT_WINDOWS,
+  groupRows,
   hasFiveHourWindow,
+  isLowQuota,
   isProTier,
   isStarterTier,
   isUltraTier,
+  LOW_QUOTA_PERCENT,
+  quotaLevel,
   readBuckets,
   TIERS,
   tierSpec,
   type TierSpec,
+  WARN_QUOTA_PERCENT,
   windowsForTier,
 } from '../../src/shared/quotaRules';
+
+describe('groupRows (compact rows show weekly and 5h)', () => {
+  const pro = (g: [number, number], c: [number, number]): AccountQuotaSummary => ({
+    tierName: 'Google AI Pro Quota',
+    updatedAt: 1,
+    source: 'live',
+    gemini: {
+      name: 'Gemini',
+      weekly: { remainingPercent: g[0], resetTime: '2026-10-20T00:00:00Z' },
+      fiveHour: { remainingPercent: g[1], resetTime: '2026-10-10T17:00:00Z' },
+    },
+    claudeGpt: {
+      name: 'Claude + GPT',
+      weekly: { remainingPercent: c[0], resetTime: '2026-10-20T00:00:00Z' },
+      fiveHour: { remainingPercent: c[1], resetTime: '2026-10-10T17:00:00Z' },
+    },
+  });
+
+  it('gives both groups with weekly and 5h on Pro, and the bar follows the one with less left', () => {
+    const rows = groupRows(pro([80, 42], [30, 90]), 'Google AI Pro');
+    expect(rows.map((r) => r.label)).toEqual(['Gemini', 'Claude + GPT']);
+    expect([rows[0]!.weekly?.percent, rows[0]!.fiveHour?.percent, rows[0]!.lowest?.window]).toEqual([80, 42, 'fiveHour']);
+    expect([rows[1]!.weekly?.percent, rows[1]!.fiveHour?.percent, rows[1]!.lowest?.window]).toEqual([30, 90, 'weekly']);
+  });
+
+  it('picks weekly on a tie', () => {
+    expect(groupRows(pro([50, 50], [50, 50]), 'Google AI Pro')[0]!.lowest?.window).toBe('weekly');
+  });
+
+  it('has no 5h on Starter, even when the hub sends a 3p-5h bucket', () => {
+    const q = pro([70, 20], [60, 10]);
+    q.tierName = 'Antigravity Starter Quota';
+    const rows = groupRows(q, 'Antigravity Starter');
+    expect(rows.map((r) => r.fiveHour)).toEqual([undefined]);
+    expect(rows.map((r) => r.lowest?.percent)).toEqual([70]);
+  });
+
+  it('drops a disabled 5h bucket', () => {
+    const q = pro([70, 20], [60, 10]);
+    q.claudeGpt.fiveHour = { remainingPercent: 100, disabled: true };
+    const rows = groupRows(q, 'Google AI Pro');
+    expect(rows[1]!.fiveHour).toBeUndefined();
+    expect(rows[1]!.lowest?.percent).toBe(60);
+  });
+
+  it('keeps the estimated flag per bucket', () => {
+    const q = pro([70, 20], [60, 10]);
+    q.gemini.fiveHour = { remainingPercent: 100, estimated: true };
+    const row = groupRows(q, 'Google AI Pro')[0]!;
+    expect(row.weekly?.estimated).toBe(false);
+    expect(row.fiveHour?.estimated).toBe(true);
+  });
+
+  it('returns empty rows when there is no quota or no number', () => {
+    expect(groupRows(undefined).map((r) => [r.weekly, r.fiveHour, r.lowest])).toEqual([
+      [undefined, undefined, undefined],
+      [undefined, undefined, undefined],
+    ]);
+    const q = pro([70, 20], [60, 10]);
+    q.claudeGpt = { name: 'Claude + GPT' };
+    expect(groupRows(q, 'Google AI Pro')[1]!.lowest).toBeUndefined();
+  });
+});
+
+describe('quotaLevel: the one definition of low', () => {
+  it('uses 10% for low and 25% for amber', () => {
+    expect(LOW_QUOTA_PERCENT).toBe(10);
+    expect(WARN_QUOTA_PERCENT).toBe(25);
+  });
+
+  it.each([
+    [undefined, 'unknown'],
+    [null, 'unknown'],
+    [NaN, 'unknown'],
+    [-3, 'empty'],
+    [0, 'empty'],
+    [0.01, 'low'],
+    [10, 'low'],
+    [10.01, 'warn'],
+    [11, 'warn'],
+    [25, 'warn'],
+    [25.01, 'ok'],
+    [26, 'ok'],
+    [100, 'ok'],
+  ] as const)('%s%% is %s', (pct, level) => {
+    expect(quotaLevel(pct as number | undefined)).toBe(level);
+  });
+
+  it('isLowQuota is true for low and empty only', () => {
+    expect([0, 5, 10].map(isLowQuota)).toEqual([true, true, true]);
+    expect([10.5, 25, 80, undefined, NaN].map(isLowQuota)).toEqual([false, false, false, false, false]);
+  });
+});
 
 const quotaWith = (tierName: string): AccountQuotaSummary => ({
   tierName,
@@ -82,15 +180,15 @@ describe('tier table', () => {
     expect(hasFiveHourWindow(undefined)).toBe(true);
   });
 
-  it('a name that matches several tiers resolves to Starter first, so a free account never shows 5h', () => {
-    expect(tierSpec('Google AI Pro (free trial)')?.id).toBe('starter');
-    expect(hasFiveHourWindow('Google AI Pro (free trial)')).toBe(false);
+  it('recognises standard free trials separately from Free and paid Pro', () => {
+    expect(tierSpec('Google AI Pro (free trial)')?.id).toBe('proTrial');
+    expect(tierSpec('g1-pro-trial-tier')?.id).toBe('proTrial');
+    expect(tierSpec('Google AI Pro (eligible premium device trial)')?.id).toBe('pro');
   });
 
   it('readBuckets follows the table: Starter lists only weekly buckets, Pro lists both', () => {
     expect(readBuckets(quotaWith('Antigravity Starter Quota')).map((b) => b.label)).toEqual([
       'Gemini weekly',
-      'Claude + GPT weekly',
     ]);
     expect(readBuckets(quotaWith('Google AI Pro Quota')).map((b) => b.label)).toEqual([
       'Gemini weekly',
@@ -98,6 +196,24 @@ describe('tier table', () => {
       'Claude + GPT weekly',
       'Claude + GPT 5h',
     ]);
+  });
+
+  it.each(['Google AI Plus', 'Free & Plus', 'Google AI Pro (Trial)'])(
+    'hides cached third-party quota for %s',
+    (plan) => {
+      const quota = quotaWith('Antigravity Quota');
+      expect(groupRows(quota, plan).map((row) => row.group)).toEqual(['gemini']);
+      expect(readBuckets(quota, plan).every((bucket) => bucket.group === 'gemini')).toBe(true);
+    }
+  );
+
+  it('uses the reported trial tier for legacy Pro accounts and keeps the paid model groups for paid tiers', () => {
+    const quota = quotaWith('Google AI Pro (Trial) Quota');
+    expect(groupRows(quota, 'Google AI Pro').map((row) => row.group)).toEqual(['gemini']);
+    expect(groupRows(quotaWith('Google AI Pro (Paid)'), 'Google AI Pro').map((row) => row.group))
+      .toEqual(['gemini', 'claudeGpt']);
+    expect(groupRows(quotaWith('Enterprise'), 'Enterprise').map((row) => row.group))
+      .toEqual(['gemini', 'claudeGpt']);
   });
 
   it('a new tier is supported by adding one table entry (no other code changes)', () => {

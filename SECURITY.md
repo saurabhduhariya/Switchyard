@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.6.x   | :white_check_mark: |
-| < 0.6.0 | :x:                |
+| 0.6.1   | :white_check_mark: |
+| < 0.6.1 | :x:                |
 
 ## Reporting a Vulnerability
 
@@ -229,6 +229,18 @@ Both modes are safe when used properly, but **Profile mode is recommended** if y
 
 **Workaround:** If authentication fails, use "Re-authenticate" or sign in again manually.
 
+### 4. macOS: the token is briefly on a command line during a switch
+
+**Issue:** On macOS, Switchyard writes the signed-in account's token to the Keychain with `security add-generic-password -w <token>` (`src/platform/keychain.ts`). While that command runs, the token is part of its command line and can be seen by programs that list running processes, such as `ps`.
+
+**Status:** Known, not changed. The `security` tool has no way to read the password from standard input without an interactive prompt, so it cannot be avoided with that tool. On Linux the token is passed to `secret-tool` on standard input, and on Windows to the Credential Manager helper on standard input, so it never appears on a command line there.
+
+**Mitigation:** The exposure is limited to the moment of a switch. As with the other limitations, keep your macOS user account to yourself and avoid running untrusted software while switching.
+
+### 5. Settings the accounts panel can change
+
+The accounts panel (a webview) can only change the six settings it shows: `mode`, `addAccountMethod`, `statusBarMode`, `maskEmails`, `confirmBeforeSwitch` and `backupRetention`, each only to a valid value (`src/ui/webviewSettings.ts`). Any other request, for example to `executablePath` (the program started on the next switch) or `captureWindowArgs`, is refused and logged. Before 0.6.1 the panel could write any `switchyard.*` setting.
+
 ---
 
 ## Compliance and Terms of Service
@@ -302,5 +314,6 @@ If you're contributing code:
 
 ---
 
-**Last Updated:** November 29, 2026  
-**Version:** 0.6.0
+**Last Updated:** December 11, 2026
+
+**Version:** 0.6.1

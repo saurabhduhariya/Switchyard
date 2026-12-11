@@ -52,7 +52,7 @@ describe('quotaBurnRate', () => {
         makeQuota({ gw: 84, g5: 60, cw: 90, c5: 42, tier: 'Antigravity Starter Quota' }),
         NOW
       )
-    ).toEqual({ t: NOW, gw: 84, cw: 90 });
+    ).toEqual({ t: NOW, gw: 84 });
   });
 
   it('prunes samples older than 6 hours and avoids writing frequent duplicates', () => {

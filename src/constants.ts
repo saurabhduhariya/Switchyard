@@ -13,6 +13,9 @@ export const KEYS = {
 export const KEYCHAIN_SERVICE = 'gemini';
 export const KEYCHAIN_ACCOUNT = 'antigravity';
 
+/** `switchyard.backupRetention`: how many state.vscdb backups to keep. Same range as the Settings stepper. */
+export const BACKUP_RETENTION = { default: 5, min: 1, max: 20 } as const;
+
 export const SECRET_PREFIX = 'switchyard.snapshot.';
 export const ACCOUNTS_STATE_KEY = 'switchyard.accounts';
 export const ACTIVE_ACCOUNT_STATE_KEY = 'switchyard.activeId';

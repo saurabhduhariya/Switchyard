@@ -81,14 +81,6 @@ export function estimateQuotaSummary(
   };
 }
 
-/** Whether any bucket in the summary is an estimate (used to show a legend). */
-export function hasEstimates(quota: AccountQuotaSummary | undefined): boolean {
-  if (!quota) return false;
-  return [quota.gemini, quota.claudeGpt].some(
-    (g) => g?.weekly?.estimated === true || g?.fiveHour?.estimated === true
-  );
-}
-
 /**
  * Decides whether to estimate for a card.
  * - Accounts that are not active are never refreshed live, so always estimate.

@@ -84,8 +84,10 @@
 <style>
   .header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 4px 8px;
     padding-bottom: 8px;
     border-bottom: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.1));
   }
@@ -107,6 +109,7 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
   }
 

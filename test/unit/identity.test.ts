@@ -3,6 +3,7 @@ import {
   b64decode,
   extractEmailFromBuffer,
   extractPlanFromBuffer,
+  formatPlanFromTier,
   fingerprint,
   jwtPayload,
   parseSnapshot,
@@ -18,6 +19,12 @@ import {
 } from '../fixtures/makeDb';
 
 describe('accounts/identity', () => {
+  it('preserves trial and Plus plan details when the backend supplies a generic name or ID', () => {
+    expect(formatPlanFromTier({ id: 'g1-pro-tier', name: 'Google AI Pro (Trial)' })).toBe('Google AI Pro (Trial)');
+    expect(formatPlanFromTier({ id: 'g1-pro-trial-tier', name: 'Google AI Pro' })).toBe('Google AI Pro (Trial)');
+    expect(formatPlanFromTier({ id: 'g1-plus-tier', name: 'Antigravity Starter' })).toBe('Google AI Plus');
+    expect(formatPlanFromTier({ name: 'Google AI Pro (eligible premium device trial)' })).toBe('Google AI Pro (Paid)');
+  });
   it('decodes base64 safely', () => {
     const buf = b64decode('SGVsbG8gV29ybGQ=');
     expect(buf.toString('utf8')).toBe('Hello World');

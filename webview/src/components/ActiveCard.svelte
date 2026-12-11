@@ -6,9 +6,10 @@
   import OverflowMenu, { type MenuItem } from './OverflowMenu.svelte';
   import Icon from './Icon.svelte';
   import { accountDisplayName } from '../../../src/shared/accountName';
-  import { formatCompactAge } from '../lib/formatQuota';
+  import { quotaTierFor } from '../../../src/shared/quotaRules';
+  import { describeQuotaFreshness } from '../lib/formatQuota';
   import { postToHost } from '../lib/vscode';
-  import { getMode, getQuotaError, getTrend, isRefreshing, startRefresh } from '../stores/app.svelte';
+  import { getMode, getQuotaError, getTrend, isQuotaRefreshFailing, isRefreshing, startRefresh } from '../stores/app.svelte';
   import { shortTierName } from '../lib/tier';
   import { shouldEstimate } from '../../../src/shared/quotaEstimate';
 
@@ -27,8 +28,19 @@
   let renameInput: HTMLInputElement | undefined = $state();
 
   let username = $derived(accountDisplayName(account, hideEmail));
-  let tierName = $derived(account.plan || account.quota?.tierName || 'Antigravity Quota');
-  let age = $derived(account.quota ? formatCompactAge(account.quota.updatedAt, true) : 'Live');
+  let tierName = $derived(quotaTierFor(account.plan, account.quota?.tierName) || 'Antigravity Quota');
+  // "Live" only for a fresh live read; otherwise how old it is and why (database fallback, failing
+  // reads). Re-evaluated every 15 s so it moves from "Live" to "Updated 3m ago" if reads stop.
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 15_000);
+    return () => clearInterval(timer);
+  });
+  let freshness = $derived(describeQuotaFreshness(account.quota, {
+    isActive: true,
+    readFailing: isQuotaRefreshFailing(),
+    now: Math.max(now, Date.now()),
+  }));
 
   function startRename() {
     renameValue = account.label ?? '';
@@ -124,11 +136,9 @@
           <span class="sr-only">Active account.</span>
           {#if getMode() === 'profile'}
             <span>This window</span>
-            <span class="sep" aria-hidden="true">·</span>
           {/if}
-          <span class="meta-item" title="Tier: {tierName}">{shortTierName(tierName)}</span>
-          <span class="sep" aria-hidden="true">·</span>
-          <span class="meta-item" title="Last updated">{age}</span>
+          <span title="Tier: {tierName}">{shortTierName(tierName)}</span>
+          <span class="freshness" class:warn={freshness.warn} title={freshness.detail}>{freshness.text}</span>
         </div>
       {/if}
     </div>
@@ -181,7 +191,7 @@
 
 <style>
   .active-card {
-    container-type: inline-size;
+    container: account-card / inline-size;
     padding: 12px;
     border-radius: 8px;
     background: var(--vscode-editor-background, #1e1e1e);
@@ -192,23 +202,18 @@
 
   .meta {
     display: flex;
-    align-items: center;
-    gap: 5px;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
     margin-top: 2px;
     min-width: 0;
     font-size: 11px;
     color: var(--vscode-descriptionForeground, #9aa0a6);
-    white-space: nowrap;
-    overflow: hidden;
+    overflow-wrap: anywhere;
   }
 
-  .meta-item {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .sep {
-    opacity: 0.6;
+  .freshness.warn {
+    color: var(--vscode-editorWarning-foreground, #cca700);
   }
 
   .sr-only {
@@ -240,7 +245,7 @@
   .card-header {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .card-info {
@@ -258,21 +263,19 @@
     font-size: 13.5px;
     font-weight: 600;
     color: var(--vscode-foreground, #ffffff);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .pin-icon {
     font-size: 11px;
+    flex-shrink: 0;
   }
 
   .email {
     font-size: 11.5px;
     color: var(--vscode-descriptionForeground, #9aa0a6);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     margin-top: 1px;
   }
 

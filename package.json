@@ -3,7 +3,7 @@
   "displayName": "Switchyard – Account Switcher for Antigravity",
   "description": "Multi-account switcher sidebar for the Google Antigravity IDE",
   "publisher": "saurabhduhariya",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -95,7 +95,7 @@
       },
       {
         "command": "switchyard.cycleNextAccount",
-        "title": "Switchyard: Cycle to Next Best Account"
+        "title": "Switchyard: Switch to Next Account"
       },
       {
         "command": "switchyard.cycleStatusBarMode",
@@ -165,7 +165,7 @@
             "tokenSwap",
             "profile"
           ],
-          "description": "tokenSwap = switch accounts in the same window (fast restart). profile = launch isolated windows side-by-side."
+          "description": "tokenSwap = switch accounts in the same window (it restarts). profile = each account opens in its own window with its own settings, to keep work and personal accounts apart."
         },
         "switchyard.confirmBeforeSwitch": {
           "type": "boolean",
@@ -174,8 +174,11 @@
         },
         "switchyard.backupRetention": {
           "type": "number",
+          "scope": "machine",
           "default": 5,
-          "description": "Number of state.vscdb backups to retain."
+          "minimum": 1,
+          "maximum": 20,
+          "description": "How many Switchyard database backups to keep. Older backups are removed after successful token swaps and sign-outs, and during normal IDE startup."
         },
         "switchyard.maskEmails": {
           "type": "boolean",
@@ -211,8 +214,8 @@
         },
         "switchyard.suggestBestAccount": {
           "type": "boolean",
-          "default": true,
-          "markdownDescription": "When the signed-in account is running low (10% or less) on a model quota, show a hint above it suggesting the saved account with the most left, with a one-click switch."
+          "default": false,
+          "markdownDescription": "When a quota on the signed-in account is at 10% or less, show a note if the next ranked account has more than 25% left in one of those same quotas. Off by default."
         },
         "switchyard.captureWindowArgs": {
           "type": "array",

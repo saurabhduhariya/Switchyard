@@ -8,9 +8,9 @@ import { parseSnapshot } from './accounts/identity';
 import { CaptureManager } from './capture/CaptureManager';
 import { QuotaResetNotifier } from './quota/QuotaResetNotifier';
 import { isCompanionMode, setupCompanionMode, createCompanionStatusBar } from './capture/companion';
-import { KEYS, OUTPUT_CHANNEL_NAME } from './constants';
+import { BACKUP_RETENTION, KEYS, OUTPUT_CHANNEL_NAME } from './constants';
 import { accountDisplayName } from './shared/accountName';
-import { listBackups, recoverCorruptedQuotas, restoreBackup } from './db/backup';
+import { listBackups, normalizeBackupRetention, pruneBackups, recoverCorruptedQuotas, restoreBackup } from './db/backup';
 import { readKeys } from './db/StateDb';
 import { findStateDb, getBackupsDir, getGlobalStorageDir } from './platform/paths';
 import { resolveWslContextFromVscode } from './platform/wsl';
@@ -117,23 +117,53 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     { dispose: () => captureManager.dispose() }
   );
 
-  void reconcilePendingSwitch(context.globalState, store, logger, dbPath).then(
+  const restartingFromJob = Boolean(
+    context.globalState.get('switchyard.pendingSwitch') ||
+    context.globalState.get<{ resultFile?: string }>('switchyard.addingAccount')?.resultFile
+  );
+  const reconciled = reconcilePendingSwitch(context.globalState, store, logger, dbPath).then(
     () => {
       void panelProvider.push();
+      return true;
     },
     (err) => {
       logger.warn('Pending switch reconciliation failed:', err);
+      return false;
     }
   );
 
   // Auto-heal any corrupted Pro/Ultra quotas from previous switch race conditions
   if (dbPath) {
     const backupDir = getBackupsDir(getGlobalStorageDir(dbPath));
-    void recoverCorruptedQuotas(store, backupDir, logger).then((restored) => {
-      if (restored) {
-        void panelProvider.push();
+    const recovered = recoverCorruptedQuotas(store, backupDir, logger).then(
+      (restored) => {
+        if (restored) {
+          void panelProvider.push();
+        }
+        return true;
+      },
+      (err) => {
+        logger.warn('Quota recovery from backups failed:', err);
+        return false;
       }
-    });
+    );
+
+    // The helper prunes after successful jobs. On its relaunch, leave the recovery set intact,
+    // including while a restore prompt is open or if the helper failed to produce a result.
+    if (!restartingFromJob) {
+      void Promise.all([reconciled, recovered])
+        .then(async ([reconciledOk, recoveredOk]) => {
+          if (!reconciledOk || !recoveredOk) return;
+          const keep = normalizeBackupRetention(
+            vscode.workspace.getConfiguration('switchyard').get<number>('backupRetention', BACKUP_RETENTION.default)
+          );
+          const removed = await pruneBackups(backupDir, keep);
+          if (removed.length > 0) {
+            logger.info(`Removed ${removed.length} old backup(s), keeping ${keep} (switchyard.backupRetention)`);
+          }
+        })
+        .catch((err) => logger.warn('Could not remove old backups:', err));
+    }
   }
 
   if (dbPath) {
@@ -401,7 +431,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         );
 
         if (confirm === 'Restore') {
-          await restoreBackup(picked.backup, dbPath);
+          try {
+            await restoreBackup(picked.backup, dbPath);
+          } catch (err) {
+            logger.warn('Could not restore the selected backup:', err);
+            void vscode.window.showErrorMessage('Switchyard: Could not restore the selected backup. See the Switchyard output for details.');
+            return;
+          }
           await panelProvider.detectAndRefresh(true);
           vscode.window.showInformationMessage('Switchyard: Backup restored successfully.');
         }

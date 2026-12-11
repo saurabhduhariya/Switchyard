@@ -15,7 +15,11 @@ import {
   getWslLinuxUserHomesOnWindows,
   resolveWslContextFromWorkspace,
 } from '../../src/platform/wsl';
-import { isAntigravity26OrNewer, killAgyHubDaemon } from '../../src/platform/agyDaemon';
+import {
+  isAntigravity26OrNewer,
+  killAgyHubDaemon,
+  WSL_AGY_HUB_CLEANUP_SCRIPT,
+} from '../../src/platform/agyDaemon';
 import {
   clearKeychainToken,
   getStandaloneTokenPaths,
@@ -700,7 +704,10 @@ describe('WSL2 Platform Interoperability', () => {
           )
         ).toBe(true);
         expect(
-          wslExecCalls.some((a) => a.some((s) => s.includes('pkill -9 -f')))
+          wslExecCalls.some(
+            (a) =>
+              a.join(' ').startsWith('-d Ubuntu-24.04 -e sh -c') && a[a.length - 1] === WSL_AGY_HUB_CLEANUP_SCRIPT
+          )
         ).toBe(true);
 
         // preferWsl reads WSL standalone token directly instead of Windows CredMan
@@ -929,7 +936,7 @@ describe('WSL2 Platform Interoperability', () => {
         const res = await runHelper(jobPath);
         expect(res.ok).toBe(true);
         expect(virtualWslFiles.get(wslTokenPath)).toContain('switched@example.com');
-        expect(wslCliCommands.some((a) => a.some((s) => s.includes('pkill -9 -f')))).toBe(true);
+        expect(wslCliCommands.some((a) => a[a.length - 1] === WSL_AGY_HUB_CLEANUP_SCRIPT)).toBe(true);
         expect(realFs.readFileSync(logFile, 'utf8')).toContain('WSL standalone token synced=true');
       } finally {
         killSpy.mockRestore();

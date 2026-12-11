@@ -2,6 +2,7 @@ import { rankCarouselCandidates } from './accountCarousel';
 import { accountDisplayName } from './accountName';
 import {
   compactTierBadge,
+  describeQuotaFreshness,
   formatDelayShort,
   formatPacingBucketLabel,
   formatPercentShort,
@@ -22,11 +23,12 @@ import { estimateQuotaSummary, shouldEstimate } from './quotaEstimate';
 import {
   type BucketReading,
   type QuotaGroupKey,
+  hasClaudeGptQuota,
+  quotaLevel,
+  quotaTierFor,
   readBuckets,
   windowsForTier,
 } from './quotaRules';
-
-export const STATUS_BAR_WARNING_PERCENT = 15;
 
 export const TRUSTED_STATUS_BAR_COMMANDS = [
   'switchyard.switchAccount',
@@ -60,6 +62,7 @@ export interface StatusBarBuildOptions {
   burnRates?: Record<string, AccountBurnRates>;
   pacing?: PacingAdvisory;
   quotaError?: QuotaErrorState;
+  quotaRefreshFailing?: boolean;
   now?: number;
 }
 
@@ -155,9 +158,9 @@ export function computeQuotaSeverity(readings: BucketReading[]): StatusBarSeveri
     .map((r) => r.percent)
     .filter((p): p is number => p !== undefined && !Number.isNaN(p));
   if (numeric.length === 0) return 'none';
-  const minPct = Math.min(...numeric);
-  if (minPct <= 0) return 'error';
-  if (minPct <= STATUS_BAR_WARNING_PERCENT) return 'warning';
+  const level = quotaLevel(Math.min(...numeric));
+  if (level === 'empty') return 'error';
+  if (level === 'low') return 'warning';
   return 'none';
 }
 
@@ -170,7 +173,7 @@ function formatQuotaItemText(
   pacing: PacingAdvisory | undefined
 ): { visible: boolean; text: string } {
   if (mode === 'minimal') {
-    const badge = compactTierBadge(active.plan || effectiveQuota?.tierName);
+    const badge = compactTierBadge(quotaTierFor(active.plan, effectiveQuota?.tierName));
     return badge ? { visible: true, text: badge } : { visible: false, text: '' };
   }
 
@@ -236,9 +239,9 @@ export function formatAccountQuotaBrief(
 }
 
 function severityIcon(percent: number | undefined): string {
-  if (percent === undefined || Number.isNaN(percent)) return '';
-  if (percent <= 0) return ' $(error)';
-  if (percent <= STATUS_BAR_WARNING_PERCENT) return ' $(warning)';
+  const level = quotaLevel(percent);
+  if (level === 'empty') return ' $(error)';
+  if (level === 'low') return ' $(warning)';
   return '';
 }
 
@@ -284,11 +287,13 @@ function buildActiveTooltip(
   burnRates: AccountBurnRates | undefined,
   pacing: PacingAdvisory | undefined,
   quotaError: QuotaErrorState | undefined,
+  quotaRefreshFailing: boolean | undefined,
   now: number
 ): string {
   const sections: string[] = [];
   const displayName = escapeMarkdown(accountDisplayName(active, hideEmails));
-  const rawTier = active.plan || effectiveQuota?.tierName;
+  const rawTier = quotaTierFor(active.plan, effectiveQuota?.tierName);
+  const showClaudeGpt = hasClaudeGptQuota(rawTier);
   const tierLabel = rawTier ? shortTierName(rawTier) : undefined;
   const emailNote =
     !hideEmails && active.label?.trim() ? ` · \`${escapeMarkdown(active.email)}\`` : '';
@@ -309,6 +314,7 @@ function buildActiveTooltip(
     ];
 
     for (const g of groups) {
+      if (g.key === 'claudeGpt' && !showClaudeGpt) continue;
       const weekly = readings.find((r) => r.group === g.key && r.window === 'weekly');
       const fiveHour = windows.fiveHour
         ? readings.find((r) => r.group === g.key && r.window === 'fiveHour')
@@ -344,11 +350,15 @@ function buildActiveTooltip(
     }
 
     sections.push(rows.join('\n'));
-  } else {
-    sections.push('_No quota readings yet._');
   }
+  const freshness = describeQuotaFreshness(active.quota, {
+    isActive: true,
+    readFailing: quotaRefreshFailing || quotaError?.accountId === active.id,
+    now,
+  });
+  sections.push(`$(history) _${escapeMarkdown(freshness.text)}_`);
 
-  if (pacing) {
+  if (pacing && (showClaudeGpt || !pacing.bucket.startsWith('claudeGpt.'))) {
     const label = formatPacingBucketLabel(pacing.bucket);
     const tte = formatTteShort(pacing.tteMinutes);
     const ttr = pacing.ttrMinutes !== null ? formatTteShort(pacing.ttrMinutes, false) : undefined;
@@ -373,7 +383,7 @@ function buildActiveTooltip(
         `Gem ${formatRateHourly(burnRates.gemini.burnRatePerHour)}${tte ? ` (${tte})` : ''}`
       );
     }
-    if (burnRates?.claudeGpt && burnRates.claudeGpt.burnRatePerHour >= 0.5) {
+    if (showClaudeGpt && burnRates?.claudeGpt && burnRates.claudeGpt.burnRatePerHour >= 0.5) {
       const tte = formatTteShort(burnRates.claudeGpt.tteMinutes);
       activeBurnParts.push(
         `Cld ${formatRateHourly(burnRates.claudeGpt.burnRatePerHour)}${tte ? ` (${tte})` : ''}`
@@ -445,6 +455,7 @@ export function buildStatusBarPresentation(
     burnRates,
     options.pacing,
     options.quotaError,
+    options.quotaRefreshFailing,
     now
   );
 

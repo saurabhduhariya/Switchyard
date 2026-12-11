@@ -22,7 +22,9 @@ let busyMessage = $state('');
 let error = $state('');
 let maskEmails = $state(false);
 let statusBarMode = $state<StatusBarMode>('quota');
-let mode = $state<'profile' | 'tokenSwap'>('profile');
+// Same default as `switchyard.mode` in package.json, so the panel never shows profile-mode
+// labels before the first state message arrives.
+let mode = $state<'profile' | 'tokenSwap'>('tokenSwap');
 let addAccountMethod = $state<'sideWindow' | 'signOutRestart'>('sideWindow');
 let confirmBeforeSwitch = $state(true);
 let backupRetention = $state(5);
@@ -36,6 +38,7 @@ let captureSession = $state<CaptureSessionState | undefined>(undefined);
 let suggestion = $state<SwitchSuggestion | undefined>(undefined);
 let trends = $state<Record<string, QuotaTrend>>({});
 let quotaError = $state<QuotaErrorState | undefined>(undefined);
+let quotaRefreshFailing = $state(false);
 
 // Compact view is a per-user display preference, kept in the webview's own state.
 // Defaults to compact (inactive accounts as one short row with two bars); a saved
@@ -165,6 +168,10 @@ export function getQuotaError(): QuotaErrorState | undefined {
   return quotaError;
 }
 
+export function isQuotaRefreshFailing(): boolean {
+  return quotaRefreshFailing;
+}
+
 export function getSuggestion(): SwitchSuggestion | undefined {
   return suggestion;
 }
@@ -207,7 +214,7 @@ export function handleMessage(data: ToWebview): void {
       activeId = data.activeId;
       maskEmails = data.maskEmails ?? false;
       statusBarMode = data.statusBarMode ?? 'quota';
-      mode = data.mode ?? 'profile';
+      mode = data.mode ?? 'tokenSwap';
       addAccountMethod = data.addAccountMethod ?? 'sideWindow';
       confirmBeforeSwitch = data.confirmBeforeSwitch ?? true;
       backupRetention = data.backupRetention ?? 5;
@@ -217,6 +224,7 @@ export function handleMessage(data: ToWebview): void {
       suggestion = data.suggestion;
       trends = data.trends ?? {};
       quotaError = data.quotaError;
+      quotaRefreshFailing = data.quotaRefreshFailing ?? false;
       finishRefresh();
       busy = false;
       busyMessage = '';
