@@ -85,6 +85,7 @@ Your main IDE window never closes or reloads during this process, and your activ
 | The side window will not open | Set `switchyard.executablePath`, or use the sign-out method. |
 | Account saved on Antigravity `<= 2.5.5` asks to update | Antigravity 2.6.0+ moved credentials from `state.vscdb` to the OS Keychain. Click **Update Account in Side Window** and sign in once to upgrade the saved snapshot. |
 | Keychain read/write fails on Linux | Ensure `libsecret` (`secret-tool`) or Python 3 `secretstorage` is installed (`sudo pacman -S libsecret` on Arch/Garuda, `sudo apt install libsecret-tools` on Debian/Ubuntu). |
+| Windows Terminal asks to install or update WSL when Antigravity starts | Update Switchyard to 0.6.2 or later. If you use Switchyard only with native Windows, you can also set `"switchyard.enableWsl": false` in User Settings. |
 | Using Windows 11 with a WSL2 workspace | Switchyard runs on the Windows UI host (`"extensionKind": ["ui", "workspace"]`) and bridges quota/keychain state to WSL2 automatically. If sign-in via side window is restricted in your setup, switch **Add Account Method** to **Sign Out & Restart** in settings. |
 
 ## Extension Settings

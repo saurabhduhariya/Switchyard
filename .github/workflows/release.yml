@@ -42,9 +42,10 @@ jobs:
       - name: Run Tests
         run: npm test
 
-      - name: Package VSIX and generate checksum
+      - name: Prepare VSIX and checksum
         id: package-info
         env:
+          GH_TOKEN: ${{ github.token }}
           REQUESTED_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
@@ -54,11 +55,34 @@ jobs:
             exit 1
           fi
           VSIX_FILE="ag-switchyard-${VERSION}.vsix"
-          npm run package -- --out "$VSIX_FILE"
-          sha256sum "$VSIX_FILE" > "${VSIX_FILE}.sha256"
+          DRAFT_RELEASE_ID=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+            jq -rs --arg tag "$TAG" 'map(.[]) | map(select(.draft and .tag_name == $tag)) |
+              if length > 1 then error("Multiple drafts for this tag") else .[0].id // empty end')
+          if [[ -n "$DRAFT_RELEASE_ID" ]]; then
+            ASSETS=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${DRAFT_RELEASE_ID}/assets?per_page=100")
+            for FILE in "$VSIX_FILE" "${VSIX_FILE}.sha256"; do
+              ASSET_ID=$(jq -er --arg name "$FILE" '.[] | select(.state == "uploaded" and .name == $name) | .id' <<< "$ASSETS")
+              gh api -H 'Accept: application/octet-stream' "repos/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}" > "$FILE"
+            done
+            if [[ "$(cat "${VSIX_FILE}.sha256")" != "$(sha256sum "$VSIX_FILE")" ]]; then
+              echo '::error::The prepared VSIX checksum does not match'
+              exit 1
+            fi
+            unzip -tq "$VSIX_FILE"
+            unzip -p "$VSIX_FILE" extension/package.json | node -e '
+              const assert = require("node:assert/strict");
+              const packaged = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+              const expected = require("./package.json");
+              for (const key of ["name", "publisher", "version"]) assert.equal(packaged[key], expected[key]);
+            '
+          else
+            npm run package -- --out "$VSIX_FILE"
+            sha256sum "$VSIX_FILE" > "${VSIX_FILE}.sha256"
+          fi
           echo "vsix_file=${VSIX_FILE}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Packaged: ${VSIX_FILE} (v${VERSION})"
+          echo "draft_release_id=${DRAFT_RELEASE_ID}" >> "$GITHUB_OUTPUT"
+          echo "Ready: ${VSIX_FILE} (v${VERSION})"
 
       - name: Publish to Open VSX
         run: |
@@ -68,7 +92,15 @@ jobs:
             npx ovsx publish "${{ steps.package-info.outputs.vsix_file }}" --skip-duplicate
           fi
 
+      - name: Publish prepared GitHub release
+        if: steps.package-info.outputs.draft_release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.package-info.outputs.draft_release_id }}
+        run: gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false --silent
+
       - name: Create GitHub Release
+        if: steps.package-info.outputs.draft_release_id == ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.package-info.outputs.tag }}

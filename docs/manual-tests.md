@@ -70,6 +70,8 @@ The following test scenarios represent the mandatory manual verification checkli
 
 ### Windows 11 WSL startup regression
 
+The maintainer verified the startup fix on Windows for v0.6.2. Use these scenarios for repeat testing.
+
 1. On Windows 11 build 26100, with WSL and Virtual Machine Platform disabled, verify that `System32\wsl.exe` remains. Start Antigravity with Switchyard and confirm no Windows Terminal install or update window appears. Use a process creation trace to check that Switchyard never starts `wsl.exe`, both with and without a usable native hub.
 2. Enable WSL and test an Antigravity `agy.exe --hub` process with a listening hub port and no `--csrf_token`. In a local window, verify that Switchyard reports native account and quota data without running `wsl.exe`.
 3. With WSL installed and no native daemon, verify quota discovery in a running distribution and verify that opening a local window with all distributions stopped leaves them stopped. Test a WSL remote workspace and a token swap or sign-out that requires the distro. Check token sync, daemon cleanup, and relaunch there.

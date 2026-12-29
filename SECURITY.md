@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.6.1   | :white_check_mark: |
-| < 0.6.1 | :x:                |
+| 0.6.2   | :white_check_mark: |
+| < 0.6.2 | :x:                |
 
 ## Reporting a Vulnerability
 
@@ -314,6 +314,6 @@ If you're contributing code:
 
 ---
 
-**Last Updated:** December 11, 2026
+**Last Updated:** December 29, 2026
 
-**Version:** 0.6.1
+**Version:** 0.6.2

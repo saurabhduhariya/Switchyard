@@ -9,11 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-29
+
 ### Fixed
-- On Windows, Switchyard discovers native Antigravity hubs without a CSRF flag before falling back to WSL in local windows. WSL commands require a usable distro registration and runtime, so an inbox launcher stub alone no longer triggers WSL discovery.
+
+- Fixed a Windows 11 startup issue where Switchyard could open a Windows Terminal window asking users to install or update WSL. Local windows now discover native Antigravity hubs even when they omit the CSRF flag. WSL discovery runs only after Switchyard checks for a usable distribution and runtime.
 
 ### Added
-- `switchyard.enableWsl` lets users disable WSL probing and commands in the extension and switch helper. It defaults to `true`.
+
+- `switchyard.enableWsl` lets users disable WSL discovery and commands in the extension and switch helper. It defaults to `true` and can be changed in User Settings.
+
+### Verification
+
+- The maintainer verified the startup fix on Windows.
 
 ## [0.6.1] - 2026-12-11
 
