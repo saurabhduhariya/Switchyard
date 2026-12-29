@@ -68,6 +68,13 @@ The following test scenarios represent the mandatory manual verification checkli
 
 ## 2. Detailed Scenario Verification
 
+### Windows 11 WSL startup regression
+
+1. On Windows 11 build 26100, with WSL and Virtual Machine Platform disabled, verify that `System32\wsl.exe` remains. Start Antigravity with Switchyard and confirm no Windows Terminal install or update window appears. Use a process creation trace to check that Switchyard never starts `wsl.exe`, both with and without a usable native hub.
+2. Enable WSL and test an Antigravity `agy.exe --hub` process with a listening hub port and no `--csrf_token`. In a local window, verify that Switchyard reports native account and quota data without running `wsl.exe`.
+3. With WSL installed and no native daemon, verify quota discovery in a running distribution and verify that opening a local window with all distributions stopped leaves them stopped. Test a WSL remote workspace and a token swap or sign-out that requires the distro. Check token sync, daemon cleanup, and relaunch there.
+4. Turn `switchyard.enableWsl` off while Antigravity is open. Retry discovery and account switching, and check the process trace for zero new Switchyard launches of `wsl.exe`. Repeat with WSL enabled but a stale registration pointing at a missing disk, using a disposable test distribution.
+
 ### Scenario 1 & 2: Fresh Install & First-Run Capture
 * **Action:** Install `.vsix` into Antigravity IDE. Open the Accounts sidebar.
 * **Result:** Panel loads with zero console errors. Active Google session is captured from `state.vscdb`. Green ACTIVE card displays with account email, user tier (e.g., `Antigravity Starter`), quota breakdown (weekly and 5-hour limit percentages, reset countdown), and snapshot timestamp.

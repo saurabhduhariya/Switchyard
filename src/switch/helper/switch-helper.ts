@@ -13,6 +13,7 @@ import {
   readWslStandaloneToken,
   writeKeychainToken,
 } from '../../platform/keychain';
+import { setWslEnabled } from '../../platform/wslAvailability';
 import { SwitchJob, SwitchResultFile } from '../job';
 import { LOG_REDACTION } from '../../util/logger';
 import { redact } from '../../util/redact';
@@ -102,8 +103,9 @@ export async function runHelper(jobPathArg?: string): Promise<SwitchResultFile> 
     }
   };
 
+  setWslEnabled(job.enableWsl !== false);
   const wslOpts =
-    job.includeWsl || job.wslDistro
+    job.enableWsl !== false && (job.includeWsl || job.wslDistro)
       ? { includeWsl: true, wslDistro: job.wslDistro }
       : undefined;
 

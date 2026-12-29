@@ -593,7 +593,7 @@ describe('switch/TokenSwapEngine', () => {
     expect(fakeSpawner).not.toHaveBeenCalled();
   });
 
-  it('propagates wslDistro and includeWsl to SwitchJob and helper env when in WSL remote workspace', async () => {
+  it.each([true, false])('applies enableWsl=%s to the detached helper job in a WSL remote workspace', async (enableWsl) => {
     await memento.update('switchyard.accounts', [
       { id: 'acc-wsl', email: 'wsl@example.com', addedAt: Date.now(), fingerprint: 'fp-wsl' },
     ]);
@@ -613,6 +613,11 @@ describe('switch/TokenSwapEngine', () => {
     (vscode.workspace as any).workspaceFolders = [
       { uri: { scheme: 'vscode-remote', authority: 'wsl+Ubuntu-24.04', fsPath: '/home/ubuntu/proj' } },
     ];
+    const getConfig = vi.mocked(vscode.workspace.getConfiguration);
+    const originalConfig = getConfig.getMockImplementation()!;
+    getConfig.mockReturnValue({
+      get: (key: string, fallback: unknown) => key === 'enableWsl' ? enableWsl : fallback,
+    } as vscode.WorkspaceConfiguration);
 
     try {
       const fakeSpawner = vi.fn().mockReturnValue({ pid: 9999, unref: vi.fn() });
@@ -633,10 +638,12 @@ describe('switch/TokenSwapEngine', () => {
       const spawnedJobPath = fakeSpawner.mock.calls[0][1][1] as string;
       const spawnedOptions = fakeSpawner.mock.calls[0][2] as { env?: Record<string, string> };
       const jobJson = JSON.parse(fs.readFileSync(spawnedJobPath, 'utf8'));
-      expect(jobJson.includeWsl).toBe(true);
-      expect(jobJson.wslDistro).toBe('Ubuntu-24.04');
-      expect(spawnedOptions.env?.SWITCHYARD_WSL_DISTRO).toBe('Ubuntu-24.04');
+      expect(jobJson.enableWsl).toBe(enableWsl);
+      expect(jobJson.includeWsl).toBe(enableWsl ? true : undefined);
+      expect(jobJson.wslDistro).toBe(enableWsl ? 'Ubuntu-24.04' : undefined);
+      if (enableWsl) expect(spawnedOptions.env?.SWITCHYARD_WSL_DISTRO).toBe('Ubuntu-24.04');
     } finally {
+      getConfig.mockImplementation(originalConfig);
       (vscode.env as any).remoteName = origRemoteName;
       (vscode.workspace as any).workspaceFolders = origFolders;
     }

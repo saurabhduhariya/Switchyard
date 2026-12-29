@@ -15,6 +15,7 @@ import {
   getWslLinuxUserHomesOnWindows,
   resolveWslContextFromWorkspace,
 } from '../../src/platform/wsl';
+import { setWslEnabled } from '../../src/platform/wslAvailability';
 import {
   isAntigravity26OrNewer,
   killAgyHubDaemon,
@@ -29,6 +30,7 @@ import {
 import { runHelper } from '../../src/switch/helper/switch-helper';
 import { KEYS } from '../../src/constants';
 import { writeSyntheticDb } from '../fixtures/makeDb';
+import { distroBasePath, isWslExe, isWslPreflight, modernWslService, wslPreflight } from '../fixtures/windowsWsl';
 import { getWorkspaceRelaunchArgs } from '../../src/platform/ide';
 import { getUserDataDirs } from '../../src/platform/paths';
 import { spawnIsolatedWindow } from '../../src/platform/launch';
@@ -43,6 +45,7 @@ vi.mock('node:fs', async (importOriginal) => {
     writeFileSync: vi.fn(actual.writeFileSync),
     mkdirSync: vi.fn(actual.mkdirSync),
     rmSync: vi.fn(actual.rmSync),
+    statSync: vi.fn(actual.statSync),
   };
 });
 
@@ -68,18 +71,27 @@ describe('WSL2 Platform Interoperability', () => {
   const origEnv = { ...process.env };
   const origPlatform = process.platform;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.restoreAllMocks();
+    vi.clearAllMocks();
     __resetWslCacheForTest();
     process.env = { ...origEnv, SWITCHYARD_TEST_WSL: '1' };
     delete process.env.SWITCHYARD_WSL_DISTRO;
     delete process.env.WSL_DISTRO_NAME;
     delete process.env.WSL_INTEROP;
+    const realFs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(fs.statSync).mockImplementation((file, options) => {
+      if (isWslExe(String(file)) || file === modernWslService.Binary || file === path.win32.join(distroBasePath, 'ext4.vhdx')) {
+        return { isFile: () => true } as fs.Stats;
+      }
+      return realFs.statSync(file, options);
+    });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     process.env = { ...origEnv };
+    setWslEnabled(true);
     __resetWslCacheForTest();
   });
 
@@ -578,11 +590,12 @@ describe('WSL2 Platform Interoperability', () => {
       ]);
 
       vi.mocked(child_process.execFileSync).mockImplementation((cmd, args) => {
-        if (cmd === 'wsl.exe' && Array.isArray(args) && args.includes('-l')) {
+        if (isWslPreflight(cmd, args)) return JSON.stringify(wslPreflight) as unknown as Buffer;
+        if (isWslExe(cmd) && Array.isArray(args) && args.includes('-l')) {
           return utf16List as unknown as Buffer;
         }
         if (
-          cmd === 'wsl.exe' &&
+          isWslExe(cmd) &&
           Array.isArray(args) &&
           args[0] === '-d' &&
           args[1] === 'Ubuntu-24.04'
@@ -596,7 +609,7 @@ describe('WSL2 Platform Interoperability', () => {
         expect(getWslDistrosOnWindows({ runningOnly: true })).toEqual(['Ubuntu-24.04']);
         expect(
           getWslDistrosOnWindows({ runningOnly: true, targetDistro: 'ubuntu-24.04' })
-        ).toEqual(['ubuntu-24.04']);
+        ).toEqual(['Ubuntu-24.04']);
         expect(resolveWslDistroLinuxHome('Ubuntu-24.04')).toEqual({
           distro: 'Ubuntu-24.04',
           linuxHome: '/home/ubuntu',
@@ -656,7 +669,8 @@ describe('WSL2 Platform Interoperability', () => {
 
       vi.mocked(child_process.execFileSync).mockImplementation((cmd, args) => {
         const argList = Array.isArray(args) ? args.map(String) : [];
-        if (cmd === 'wsl.exe') {
+        if (isWslPreflight(cmd, args)) return JSON.stringify(wslPreflight) as unknown as Buffer;
+        if (isWslExe(cmd)) {
           wslExecCalls.push(argList);
           if (argList.includes('-l')) return 'Ubuntu-24.04\r\n' as unknown as Buffer;
           if (argList.includes('printf %s "$HOME"')) return '/home/ubuntu' as unknown as Buffer;
@@ -769,7 +783,8 @@ describe('WSL2 Platform Interoperability', () => {
 
       vi.mocked(child_process.execFileSync).mockImplementation((cmd, args) => {
         const argList = Array.isArray(args) ? args.map(String) : [];
-        if (cmd === 'wsl.exe') {
+        if (isWslPreflight(cmd, args)) return JSON.stringify(wslPreflight) as unknown as Buffer;
+        if (isWslExe(cmd)) {
           if (argList.includes('-l')) return 'Ubuntu-24.04\r\n' as unknown as Buffer;
           if (argList.includes('printf %s "$HOME"')) return '/home/ubuntu' as unknown as Buffer;
         }
@@ -806,7 +821,8 @@ describe('WSL2 Platform Interoperability', () => {
       }
     });
 
-    it('switch-helper syncs WSL standalone token and kills WSL daemon when job.includeWsl is true', async () => {
+    const helperEnvironments = ['ready', 'disabled by job', 'inbox stub only', 'registry denied'];
+    it.each(helperEnvironments)('direct switch-helper execution with WSL %s', async (environment) => {
       Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
       process.env.SWITCHYARD_LIVE_KEYCHAIN = '1';
       process.env.SWITCHYARD_LIVE_DAEMON = '1';
@@ -893,7 +909,11 @@ describe('WSL2 Platform Interoperability', () => {
 
       vi.mocked(child_process.execFileSync).mockImplementation((cmd, args) => {
         const argList = Array.isArray(args) ? args.map(String) : [];
-        if (cmd === 'wsl.exe') {
+        if (isWslPreflight(cmd, args)) {
+          if (environment === 'registry denied') throw new Error('Access denied');
+          return JSON.stringify(environment === 'inbox stub only' ? {} : wslPreflight) as unknown as Buffer;
+        }
+        if (isWslExe(cmd)) {
           wslCliCommands.push(argList);
           if (argList.includes('-l')) return 'Ubuntu-24.04\r\n' as unknown as Buffer;
           if (argList.includes('printf %s "$HOME"')) return '/home/ubuntu' as unknown as Buffer;
@@ -927,6 +947,7 @@ describe('WSL2 Platform Interoperability', () => {
           relaunch: { exe: '', args: [] },
           resultFile,
           logFile,
+          ...(environment === 'disabled by job' ? { enableWsl: false } : {}),
           includeWsl: true,
           wslDistro: 'Ubuntu-24.04',
         })
@@ -935,9 +956,14 @@ describe('WSL2 Platform Interoperability', () => {
       try {
         const res = await runHelper(jobPath);
         expect(res.ok).toBe(true);
-        expect(virtualWslFiles.get(wslTokenPath)).toContain('switched@example.com');
-        expect(wslCliCommands.some((a) => a[a.length - 1] === WSL_AGY_HUB_CLEANUP_SCRIPT)).toBe(true);
-        expect(realFs.readFileSync(logFile, 'utf8')).toContain('WSL standalone token synced=true');
+        if (environment === 'ready') {
+          expect(virtualWslFiles.get(wslTokenPath)).toContain('switched@example.com');
+          expect(wslCliCommands.some((a) => a[a.length - 1] === WSL_AGY_HUB_CLEANUP_SCRIPT)).toBe(true);
+          expect(realFs.readFileSync(logFile, 'utf8')).toContain('WSL standalone token synced=true');
+        } else {
+          expect(vi.mocked(child_process.execFileSync).mock.calls.some(([cmd]) => isWslExe(cmd))).toBe(false);
+          expect(virtualWslFiles.size).toBe(0);
+        }
       } finally {
         killSpy.mockRestore();
         Object.defineProperty(process, 'platform', { value: origPlatform, configurable: true });

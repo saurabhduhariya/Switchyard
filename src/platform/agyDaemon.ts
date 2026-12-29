@@ -6,11 +6,15 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { extractEmailFromBuffer, extractPlanFromBuffer, formatPlanFromTier } from '../accounts/identity';
 import {
+  execWslInDistro,
   getWslDistrosOnWindows,
   getWslLinuxUserHomesOnWindows,
   getWslWindowsUserHomes,
   isWsl,
+  resolveWslDistroLinuxHome,
+  type WslLinuxUserHome,
 } from './wsl';
+import { discoverWindowsDaemon, type WindowsDaemonEndpoint } from './windowsDaemon';
 
 export interface AgyDaemonWslOptions {
   /** Include WSL distribution daemon dirs, caches, and processes when running on Windows. */
@@ -42,28 +46,17 @@ function joinWinUnc(baseUnc: string, ...segments: string[]): string {
   return [baseUnc.replace(/[\\/]+$/, ''), ...segments].join('\\');
 }
 
-function getWslDaemonDirsOnWindows(options?: AgyDaemonWslOptions): string[] {
-  if (process.platform !== 'win32' || (!options?.includeWsl && !options?.preferWsl)) {
-    return [];
-  }
-  const dirs: string[] = [];
-  const homes = getWslLinuxUserHomesOnWindows({
-    runningOnly: options.wslRunningOnly,
-    targetDistro: options.wslDistro,
-  });
-  for (const h of homes) {
-    dirs.push(
-      joinWinUnc(h.uncHome, '.gemini', 'antigravity', 'daemon'),
-      joinWinUnc(h.uncHome, '.gemini', 'daemon')
-    );
-  }
-  return dirs;
+function getWslDaemonDirs(homes: WslLinuxUserHome[]): string[] {
+  return homes.flatMap(({ uncHome }) => [
+    joinWinUnc(uncHome, '.gemini', 'antigravity', 'daemon'),
+    joinWinUnc(uncHome, '.gemini', 'daemon'),
+  ]);
 }
 
 /**
  * Returns candidate daemon directories where agy hub writes hub_<port>.json.
  */
-function getAgyDaemonDirs(options?: AgyDaemonWslOptions): string[] {
+function getAgyDaemonDirs(): string[] {
   const home = os.homedir();
   const geminiHome = process.env.GEMINI_CLI_HOME || path.join(home, '.gemini');
   const localDirs = [
@@ -79,11 +72,7 @@ function getAgyDaemonDirs(options?: AgyDaemonWslOptions): string[] {
       );
     }
   }
-  const wslDirs = getWslDaemonDirsOnWindows(options);
-  if (options?.preferWsl) {
-    return wslDirs.length > 0 ? wslDirs : localDirs;
-  }
-  return [...localDirs, ...wslDirs];
+  return [...new Set(localDirs)];
 }
 
 /**
@@ -354,24 +343,23 @@ async function discoverWslAgyHubEndpointOnWindows(
   options?: AgyDaemonWslOptions
 ): Promise<AgyHubEndpoint | undefined> {
   if (process.platform !== 'win32') return undefined;
-
-  const wslPids = new Set<string>();
-  const wslTokens = new Set<string>();
-
-  const wslDirs = getWslDaemonDirsOnWindows(options);
-  const fromHub = await probeHubDaemonDirectories(wslDirs, wslPids, wslTokens);
-  if (fromHub) return fromHub;
-
   const distros = getWslDistrosOnWindows({
     runningOnly: options?.wslRunningOnly ?? true,
     targetDistro: options?.wslDistro,
   });
+
+  const wslPids = new Set<string>();
+  const wslTokens = new Set<string>();
+
+  const homes = distros.map(resolveWslDistroLinuxHome).filter((home) => home !== undefined);
+  const wslDirs = getWslDaemonDirs(homes);
+  const fromHub = await probeHubDaemonDirectories(wslDirs, wslPids, wslTokens);
+  if (fromHub) return fromHub;
+
   for (const distro of distros) {
     try {
-      const out = child_process.execFileSync(
-        'wsl.exe',
-        ['-d', distro, '-e', 'sh', '-c', 'ps aux; echo "===SS==="; ss -tlpn 2>/dev/null || true'],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 3500 }
+      const out = execWslInDistro(
+        distro, 'ps aux; echo "===SS==="; ss -tlpn 2>/dev/null || true', { timeout: 3500 }
       );
       const [psOut = '', ssOut = ''] = out.split('===SS===');
       const found = await probeUnixProcessOutput(psOut, ssOut, wslPids, wslTokens);
@@ -380,6 +368,14 @@ async function discoverWslAgyHubEndpointOnWindows(
   }
 
   return undefined;
+}
+
+export function discoverWindowsAgyEndpoint(
+  probe: (endpoint: WindowsDaemonEndpoint, commandLine: string) => Promise<boolean> =
+    ({ port, token }) => probeEndpoint(port, token),
+  preferred?: (commandLine: string) => boolean
+): Promise<WindowsDaemonEndpoint | undefined> {
+  return discoverWindowsDaemon(getAgyDaemonDirs(), probe, preferred);
 }
 
 /**
@@ -394,15 +390,20 @@ export async function discoverAgyHubEndpoint(
     return undefined;
   }
 
-  if (process.platform === 'win32' && options?.preferWsl) {
-    return discoverWslAgyHubEndpointOnWindows({ ...options, includeWsl: true });
+  if (process.platform === 'win32') {
+    if (options?.preferWsl) {
+      return discoverWslAgyHubEndpointOnWindows({ ...options, includeWsl: true });
+    }
+    const native = await discoverWindowsAgyEndpoint();
+    if (native || !options?.includeWsl) return native;
+    return discoverWslAgyHubEndpointOnWindows(options);
   }
 
   const candidatePids = new Set<string>();
   const candidateTokens = new Set<string>();
 
   const localEndpoint = await probeHubDaemonDirectories(
-    getAgyDaemonDirs({ includeWsl: false, preferWsl: false }),
+    getAgyDaemonDirs(),
     candidatePids,
     candidateTokens
   );
@@ -411,7 +412,7 @@ export async function discoverAgyHubEndpoint(
   }
 
   try {
-    if (process.platform === 'win32' || isWsl()) {
+    if (isWsl()) {
       const psScript = `
         $procs = Get-CimInstance Win32_Process | Where-Object {
           $_.Name -like '*language_server*' -or $_.Name -like '*agy*'
@@ -428,7 +429,7 @@ export async function discoverAgyHubEndpoint(
       let netstatOut = '';
       try {
         netstatOut = child_process.execSync(
-          process.platform === 'win32' ? 'netstat -ano -p tcp' : 'netstat.exe -ano -p tcp',
+          'netstat.exe -ano -p tcp',
           {
             encoding: 'utf8',
             stdio: ['pipe', 'pipe', 'ignore'],
@@ -516,10 +517,6 @@ export async function discoverAgyHubEndpoint(
       if (found) return found;
     }
   } catch {}
-
-  if (process.platform === 'win32' && options?.includeWsl) {
-    return discoverWslAgyHubEndpointOnWindows(options);
-  }
 
   return undefined;
 }
@@ -761,7 +758,7 @@ export function killAgyHubDaemon(options?: AgyDaemonWslOptions): void {
     return;
   }
 
-  for (const dir of getAgyDaemonDirs({ includeWsl: false, preferWsl: false })) {
+  for (const dir of getAgyDaemonDirs()) {
     cleanupDaemonDir(dir, !dir.startsWith('/mnt/'));
   }
 
@@ -803,14 +800,16 @@ export function killAgyHubDaemon(options?: AgyDaemonWslOptions): void {
   }
 
   if (process.platform === 'win32' && options?.includeWsl) {
-    for (const wslDir of getWslDaemonDirsOnWindows(options)) {
+    const wslDistros = getWslDistrosOnWindows({
+      runningOnly: options.wslRunningOnly,
+      targetDistro: options.wslDistro,
+    });
+    const homes = wslDistros.map(resolveWslDistroLinuxHome).filter((home) => home !== undefined);
+    for (const wslDir of getWslDaemonDirs(homes)) {
       // Never pass Linux PIDs from WSL hub_*.json to Windows process.kill().
       cleanupDaemonDir(wslDir, false);
     }
-    for (const wh of getWslLinuxUserHomesOnWindows({
-      runningOnly: options.wslRunningOnly,
-      targetDistro: options.wslDistro,
-    })) {
+    for (const wh of homes) {
       for (const cachedFile of AGY_CACHE_FILES) {
         try {
           fs.rmSync(joinWinUnc(wh.uncHome, '.gemini', 'antigravity', cachedFile), { force: true });
@@ -819,24 +818,9 @@ export function killAgyHubDaemon(options?: AgyDaemonWslOptions): void {
       }
     }
 
-    const wslDistros = getWslDistrosOnWindows({
-      runningOnly: options.wslRunningOnly,
-      targetDistro: options.wslDistro,
-    });
     for (const distro of wslDistros) {
       try {
-        child_process.execFileSync(
-          'wsl.exe',
-          [
-            '-d',
-            distro,
-            '-e',
-            'sh',
-            '-c',
-            WSL_AGY_HUB_CLEANUP_SCRIPT,
-          ],
-          { stdio: 'ignore', windowsHide: true, timeout: 4000 }
-        );
+        execWslInDistro(distro, WSL_AGY_HUB_CLEANUP_SCRIPT, { discardOutput: true, timeout: 4000 });
       } catch {}
     }
   }

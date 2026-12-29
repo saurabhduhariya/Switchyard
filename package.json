@@ -172,6 +172,12 @@
           "default": true,
           "description": "Ask for confirmation before switching accounts in tokenSwap mode."
         },
+        "switchyard.enableWsl": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": true,
+          "description": "Allow Switchyard to discover and run commands in usable Windows Subsystem for Linux distributions. Turn this off to disable WSL probing and subprocess calls for account switching and quota discovery."
+        },
         "switchyard.backupRetention": {
           "type": "number",
           "scope": "machine",

@@ -1,9 +1,16 @@
 import * as child_process from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import {
+  getUsableWindowsWslDistros,
+  invalidateWslAvailability,
+  isWslEnabled,
+  markWslUnavailable,
+  windowsWslExecutable,
+} from './wslAvailability';
 
 let cachedIsWsl: boolean | undefined;
-let cachedWslHomes: string[] | undefined;
+let cachedWslHomes: { enabled: boolean; homes: string[] } | undefined;
 
 export interface WslLinuxUserHome {
   distro: string;
@@ -11,6 +18,7 @@ export interface WslLinuxUserHome {
   uncHome: string;
 }
 
+let cachedRegistration: ReturnType<typeof getUsableWindowsWslDistros> | undefined;
 const cachedWslDistroHomes = new Map<string, WslLinuxUserHome | null>();
 
 /**
@@ -19,7 +27,9 @@ const cachedWslDistroHomes = new Map<string, WslLinuxUserHome | null>();
 export function __resetWslCacheForTest(): void {
   cachedIsWsl = undefined;
   cachedWslHomes = undefined;
+  cachedRegistration = undefined;
   cachedWslDistroHomes.clear();
+  invalidateWslAvailability();
 }
 
 /**
@@ -62,20 +72,21 @@ export function isWsl(): boolean {
  */
 export function toWindowsPath(linuxPath: string): string {
   if (!linuxPath || !isWsl()) return linuxPath;
-  try {
-    const out = child_process
-      .execFileSync('wslpath', ['-w', linuxPath], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-        timeout: 2000,
-      })
-      .trim();
-    if (out) return out;
-  } catch {
-    const m = linuxPath.match(/^\/mnt\/([a-zA-Z])\/(.*)$/);
-    if (m?.[1] && m[2] !== undefined) {
-      return `${m[1].toUpperCase()}:\\${m[2].replace(/\//g, '\\')}`;
-    }
+  if (isWslEnabled()) {
+    try {
+      const out = child_process
+        .execFileSync('wslpath', ['-w', linuxPath], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+          timeout: 2000,
+        })
+        .trim();
+      if (out) return out;
+    } catch {}
+  }
+  const m = linuxPath.match(/^\/mnt\/([a-zA-Z])\/(.*)$/);
+  if (m?.[1] && m[2] !== undefined) {
+    return `${m[1].toUpperCase()}:\\${m[2].replace(/\//g, '\\')}`;
   }
   return linuxPath;
 }
@@ -85,34 +96,35 @@ export function toWindowsPath(linuxPath: string): string {
  */
 export function getWslWindowsUserHomes(): string[] {
   if (!isWsl()) return [];
-  if (cachedWslHomes !== undefined) {
-    return cachedWslHomes;
+  const enabled = isWslEnabled();
+  if (cachedWslHomes?.enabled === enabled) {
+    return cachedWslHomes.homes;
   }
 
   const homes: string[] = [];
 
-  try {
-    const rawWinProfile = child_process
-      .execFileSync('cmd.exe', ['/d', '/s', '/c', 'echo %USERPROFILE%'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-        windowsHide: true,
-        timeout: 2500,
-      })
-      .trim();
-    if (rawWinProfile && !rawWinProfile.includes('%USERPROFILE%')) {
-      const posixPath = child_process
-        .execFileSync('wslpath', ['-u', rawWinProfile], {
+  if (enabled) {
+    try {
+      const rawWinProfile = child_process
+        .execFileSync('cmd.exe', ['/d', '/s', '/c', 'echo %USERPROFILE%'], {
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'ignore'],
-          timeout: 2000,
+          windowsHide: true,
+          timeout: 2500,
         })
         .trim();
-      if (posixPath && fs.existsSync(posixPath)) {
-        homes.push(posixPath);
+      if (rawWinProfile && !rawWinProfile.includes('%USERPROFILE%')) {
+        const posixPath = child_process
+          .execFileSync('wslpath', ['-u', rawWinProfile], {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'ignore'],
+            timeout: 2000,
+          })
+          .trim();
+        if (posixPath && fs.existsSync(posixPath)) homes.push(posixPath);
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   const usersRoot = '/mnt/c/Users';
   if (fs.existsSync(usersRoot)) {
@@ -128,7 +140,7 @@ export function getWslWindowsUserHomes(): string[] {
     } catch {}
   }
 
-  cachedWslHomes = homes;
+  cachedWslHomes = { enabled, homes };
   return homes;
 }
 
@@ -160,47 +172,44 @@ export function extractWslDistroFromRemoteAuthority(authority?: string): string 
   return distro || undefined;
 }
 
-/**
- * Lists WSL distributions visible from Windows via `wsl.exe -l -q`.
- */
+type WslExecOptions = { timeout: number; input?: string; discardOutput?: boolean };
+
+function execWindowsWsl(args: string[], options: WslExecOptions): Buffer {
+  if (getUsableWindowsWslDistros().size === 0) throw new Error('WSL is unavailable');
+  return child_process.execFileSync(windowsWslExecutable(), args, {
+    input: options.input,
+    stdio: [options.input === undefined ? 'ignore' : 'pipe', options.discardOutput ? 'ignore' : 'pipe', 'ignore'],
+    windowsHide: true,
+    timeout: options.timeout,
+  });
+}
+
+/** Run a fixed shell command in a validated distribution. Pass dynamic data through stdin. */
+export function execWslInDistro(distro: string, command: string, options: WslExecOptions): string {
+  const registered = getUsableWindowsWslDistros().get(distro.toLowerCase());
+  if (!registered) throw new Error('WSL distribution is unavailable');
+  const output = execWindowsWsl(['-d', registered, '-e', 'sh', '-c', command], options);
+  return options.discardOutput ? '' : decodeWslCliOutput(output);
+}
+
+/** List usable registered distros. Only query the CLI when their running state is needed. */
 export function getWslDistrosOnWindows(options?: {
   runningOnly?: boolean;
   targetDistro?: string;
 }): string[] {
-  if (process.env.VITEST && !process.env.SWITCHYARD_TEST_WSL) {
-    return [];
-  }
-  if (process.platform !== 'win32') {
-    return [];
-  }
-
-  const distros: string[] = [];
-  const addDistro = (name?: string): void => {
-    const trimmed = name?.trim();
-    if (!trimmed || /^docker-desktop(-data)?$/i.test(trimmed) || trimmed.includes('\0')) {
-      return;
-    }
-    const lower = trimmed.toLowerCase();
-    if (!distros.some((d) => d.toLowerCase() === lower)) {
-      distros.push(trimmed);
-    }
-  };
-
-  addDistro(options?.targetDistro || process.env.SWITCHYARD_WSL_DISTRO);
+  const registered = getUsableWindowsWslDistros();
+  const target = (options?.targetDistro || process.env.SWITCHYARD_WSL_DISTRO)?.toLowerCase();
+  const distros = target ? [registered.get(target)].filter((d) => d !== undefined) : [...registered.values()];
+  if (distros.length === 0 || !options?.runningOnly) return distros;
 
   try {
-    const args = options?.runningOnly ? ['-l', '--running', '-q'] : ['-l', '-q'];
-    const raw = child_process.execFileSync('wsl.exe', args, {
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-      timeout: 2500,
-    });
-    for (const line of decodeWslCliOutput(raw).split(/\r?\n/)) {
-      addDistro(line);
-    }
-  } catch {}
-
-  return distros;
+    const raw = execWindowsWsl(['-l', '--running', '-q'], { timeout: 2500 });
+    const running = new Set(decodeWslCliOutput(raw).split(/\r?\n/).map((line) => line.trim().toLowerCase()));
+    return distros.filter((distro) => running.has(distro.toLowerCase()));
+  } catch {
+    markWslUnavailable();
+    return [];
+  }
 }
 
 function buildWslUncPath(distro: string, linuxPath: string): string {
@@ -212,29 +221,19 @@ function buildWslUncPath(distro: string, linuxPath: string): string {
  * Resolves the Linux home directory and its `\\wsl.localhost\...` UNC equivalent for a WSL distro on Windows.
  */
 export function resolveWslDistroLinuxHome(distro: string): WslLinuxUserHome | undefined {
-  if (process.env.VITEST && !process.env.SWITCHYARD_TEST_WSL) {
-    return undefined;
-  }
-  if (process.platform !== 'win32' || !distro) {
-    return undefined;
+  const registered = getUsableWindowsWslDistros();
+  if (!registered.has(distro.toLowerCase())) return undefined;
+  if (cachedRegistration !== registered) {
+    cachedRegistration = registered;
+    cachedWslDistroHomes.clear();
   }
 
   const cached = cachedWslDistroHomes.get(distro);
-  if (cached !== undefined) {
-    return cached ?? undefined;
-  }
+  if (cached !== undefined) return cached ?? undefined;
 
   try {
-    const raw = child_process.execFileSync(
-      'wsl.exe',
-      ['-d', distro, '-e', 'sh', '-c', 'printf %s "$HOME"'],
-      {
-        stdio: ['ignore', 'pipe', 'ignore'],
-        windowsHide: true,
-        timeout: 2500,
-      }
-    );
-    const linuxHome = decodeWslCliOutput(raw).split(/\r?\n/)[0]?.trim();
+    const output = execWslInDistro(distro, 'printf %s "$HOME"', { timeout: 2500 });
+    const linuxHome = output.split(/\r?\n/)[0]?.trim();
     if (linuxHome && linuxHome.startsWith('/')) {
       const resolved: WslLinuxUserHome = {
         distro,
@@ -246,6 +245,7 @@ export function resolveWslDistroLinuxHome(distro: string): WslLinuxUserHome | un
     }
   } catch {}
 
+  if (!getUsableWindowsWslDistros().has(distro.toLowerCase())) return undefined;
   try {
     const uncHomeRoot = buildWslUncPath(distro, '/home');
     if (fs.existsSync(uncHomeRoot)) {
@@ -298,13 +298,15 @@ export interface WorkspaceRemoteLike {
   workspaceFolders?: ReadonlyArray<{ uri: { authority?: string } }>;
 }
 
+export interface WslContext {
+  isWslRemote: boolean;
+  wslDistro?: string;
+}
+
 /**
  * Resolves whether the current VS Code window targets a WSL remote and extracts the distro name if present.
  */
-export function resolveWslContextFromWorkspace(input: WorkspaceRemoteLike): {
-  isWslRemote: boolean;
-  wslDistro?: string;
-} {
+export function resolveWslContextFromWorkspace(input: WorkspaceRemoteLike): WslContext {
   let wslDistro = extractWslDistroFromRemoteAuthority(input.workspaceFile?.authority);
   if (!wslDistro && input.workspaceFolders) {
     for (const folder of input.workspaceFolders) {
@@ -329,7 +331,7 @@ export function resolveWslContextFromVscode(vscodeApi: {
     workspaceFile?: { authority?: string };
     workspaceFolders?: ReadonlyArray<{ uri: { authority?: string } }>;
   };
-}): { isWslRemote: boolean; wslDistro?: string } {
+}): WslContext {
   let remoteName: string | undefined;
   let workspaceFile: { authority?: string } | undefined;
   let workspaceFolders: ReadonlyArray<{ uri: { authority?: string } }> | undefined;
@@ -361,22 +363,7 @@ export function resolveActiveWslDistro(): string | undefined {
     return process.env.SWITCHYARD_WSL_DISTRO;
   }
   if (process.platform === 'win32') {
-    const running = getWslDistrosOnWindows({ runningOnly: true });
-    if (running[0]) {
-      return running[0];
-    }
-    try {
-      const raw = child_process
-        .execFileSync('wsl.exe', ['-e', 'sh', '-c', 'echo "$WSL_DISTRO_NAME"'], {
-          stdio: ['ignore', 'pipe', 'ignore'],
-          windowsHide: true,
-          timeout: 2500,
-        });
-      const out = decodeWslCliOutput(raw).trim();
-      if (out && !out.includes('$WSL_DISTRO_NAME')) {
-        return out.split(/\r?\n/)[0]?.trim() || undefined;
-      }
-    } catch {}
+    return getWslDistrosOnWindows({ runningOnly: true })[0];
   }
   return undefined;
 }

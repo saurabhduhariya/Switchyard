@@ -38,6 +38,7 @@ import { StatusBar } from './StatusBar';
 import { checkWebviewSetting, describeKeyForLog } from './webviewSettings';
 import { SwitchEngine } from '../switch/SwitchEngine';
 import { describeQuotaError, QuotaCollector } from '../quota/QuotaCollector';
+import type { WslContext } from '../platform/wsl';
 import { BurnRateAnalyzer } from '../quota/BurnRateAnalyzer';
 import { QuotaHistoryStore } from '../quota/QuotaHistoryStore';
 
@@ -77,9 +78,10 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     private readonly detector: AuthDetector | undefined,
     private readonly logger: Logger,
     private readonly statusBar: StatusBar,
-    private switchEngine?: SwitchEngine
+    private switchEngine?: SwitchEngine,
+    wslContext?: WslContext
   ) {
-    this.quotaCollector = new QuotaCollector(this.logger);
+    this.quotaCollector = new QuotaCollector(this.logger, wslContext);
     this.history = new QuotaHistoryStore(this.ctx.globalState);
     this.burnAnalyzer = new BurnRateAnalyzer(this.ctx.globalState);
   }

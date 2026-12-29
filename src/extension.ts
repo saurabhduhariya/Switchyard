@@ -14,6 +14,7 @@ import { listBackups, normalizeBackupRetention, pruneBackups, recoverCorruptedQu
 import { readKeys } from './db/StateDb';
 import { findStateDb, getBackupsDir, getGlobalStorageDir } from './platform/paths';
 import { resolveWslContextFromVscode } from './platform/wsl';
+import { setWslEnabled } from './platform/wslAvailability';
 import { PanelProvider } from './ui/PanelProvider';
 import { StatusBar } from './ui/StatusBar';
 import { formatAccountQuotaBrief } from './shared/statusBarModel';
@@ -25,6 +26,14 @@ import { reconcilePendingSwitch } from './switch/reconcile';
 let channel: vscode.OutputChannel | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  const updateWslSetting = (): void => {
+    setWslEnabled(vscode.workspace.getConfiguration('switchyard').get<boolean>('enableWsl', true));
+  };
+  updateWslSetting();
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+    if (e.affectsConfiguration('switchyard.enableWsl')) updateWslSetting();
+  }));
+
   channel = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
   const logger = new Logger(channel);
   logger.info('Activating Switchyard extension...');
@@ -90,7 +99,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   const statusBar = new StatusBar();
-  const panelProvider = new PanelProvider(context, store, detector, logger, statusBar, switchEngine);
+  const panelProvider = new PanelProvider(context, store, detector, logger, statusBar, switchEngine, wslCtx);
 
   const captureManager = new CaptureManager({
     store,

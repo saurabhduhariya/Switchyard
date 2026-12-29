@@ -165,6 +165,10 @@ describe('Stage 1 settings and wording (E1, W2 to W4)', () => {
     expect(p.scope).toBe('machine');
   });
 
+  it('allows WSL by default and restricts the setting to machine scope', () => {
+    expect(props['switchyard.enableWsl']).toMatchObject({ type: 'boolean', default: true, scope: 'machine' });
+  });
+
   it('renames Cycle to Next Best Account but keeps its id and keybinding', () => {
     const cmd = manifest.contributes.commands.find((c) => c.command === 'switchyard.cycleNextAccount');
     expect(cmd?.title).toBe('Switchyard: Switch to Next Account');

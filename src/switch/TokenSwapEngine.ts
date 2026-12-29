@@ -430,7 +430,8 @@ export class TokenSwapEngine implements SwitchEngine {
     label: string;
     jobFields: Omit<
       SwitchJob,
-      'version' | 'parentPid' | 'dbPath' | 'backupDir' | 'resultFile' | 'logFile'
+      | 'version' | 'parentPid' | 'dbPath' | 'backupDir' | 'resultFile' | 'logFile'
+      | 'keepBackups' | 'enableWsl' | 'includeWsl' | 'wslDistro'
     >;
   }): { ok: true; resultFile: string } | { ok: false; error: string } {
     const jobsDir = this.resolveJobsDir(params.resolvedDb);
@@ -441,10 +442,13 @@ export class TokenSwapEngine implements SwitchEngine {
     const resultFile = path.join(jobsDir, `switchyard-result-${randomSuffix}.json`);
     const logFile = path.join(jobsDir, 'switch-helper.log');
 
-    const wslCtx = resolveWslContextFromVscode(vscode);
-    const includeWsl =
+    const config = vscode.workspace.getConfiguration('switchyard');
+    const enableWsl = config.get<boolean>('enableWsl', true);
+    const wslCtx = enableWsl ? resolveWslContextFromVscode(vscode) : { isWslRemote: false };
+    const includeWsl = enableWsl && (
       wslCtx.isWslRemote ||
-      (process.platform === 'win32' && getWslDistrosOnWindows({ runningOnly: true }).length > 0);
+      (process.platform === 'win32' && getWslDistrosOnWindows({ runningOnly: true }).length > 0)
+    );
 
     const job: SwitchJob = {
       version: 1,
@@ -452,10 +456,11 @@ export class TokenSwapEngine implements SwitchEngine {
       dbPath: params.resolvedDb,
       backupDir: params.backupDir,
       keepBackups: normalizeBackupRetention(
-        vscode.workspace.getConfiguration('switchyard').get<number>('backupRetention', BACKUP_RETENTION.default)
+        config.get<number>('backupRetention', BACKUP_RETENTION.default)
       ),
       resultFile,
       logFile,
+      enableWsl,
       ...(wslCtx.wslDistro ? { wslDistro: wslCtx.wslDistro } : {}),
       ...(includeWsl ? { includeWsl: true } : {}),
       ...params.jobFields,

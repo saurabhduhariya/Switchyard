@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { hasSignedOutSentinel } from '../accounts/identity';
 import { KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE } from '../constants';
 import {
+  execWslInDistro,
   getWslLinuxUserHomesOnWindows,
   getWslWindowsUserHomes,
   isWsl,
@@ -233,22 +234,10 @@ function getWslTokenTargetsOnWindows(options?: KeychainWslOptions): Array<{
 
 function writeWslStandaloneViaCli(distro: string, payload: string): boolean {
   try {
-    child_process.execFileSync(
-      'wsl.exe',
-      [
-        '-d',
-        distro,
-        '-e',
-        'sh',
-        '-c',
-        'umask 077 && mkdir -p "$HOME/.gemini" && cat > "$HOME/.gemini/jetski-standalone-oauth-token"',
-      ],
-      {
-        input: payload,
-        stdio: ['pipe', 'ignore', 'ignore'],
-        windowsHide: true,
-        timeout: 4000,
-      }
+    execWslInDistro(
+      distro,
+      'umask 077 && mkdir -p "$HOME/.gemini" && cat > "$HOME/.gemini/jetski-standalone-oauth-token"',
+      { input: payload, discardOutput: true, timeout: 4000 }
     );
     return true;
   } catch {
@@ -258,15 +247,10 @@ function writeWslStandaloneViaCli(distro: string, payload: string): boolean {
 
 function clearWslStandaloneViaCli(distro: string): boolean {
   try {
-    child_process.execFileSync(
-      'wsl.exe',
-      ['-d', distro, '-e', 'sh', '-c', 'rm -f "$HOME/.gemini/jetski-standalone-oauth-token"'],
-      {
-        stdio: ['ignore', 'ignore', 'ignore'],
-        windowsHide: true,
-        timeout: 4000,
-      }
-    );
+    execWslInDistro(distro, 'rm -f "$HOME/.gemini/jetski-standalone-oauth-token"', {
+      discardOutput: true,
+      timeout: 4000,
+    });
     return true;
   } catch {
     return false;

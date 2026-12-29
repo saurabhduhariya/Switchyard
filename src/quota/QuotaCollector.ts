@@ -5,8 +5,9 @@ import { AccountQuotaSummary, QuotaBucket } from '../accounts/types';
 import type { QuotaErrorKind, QuotaReadError } from '../shared/messages';
 import { hasFiveHourWindow, isExplicitPaidPro, quotaTierFor, tierSpec } from '../shared/quotaRules';
 import { readKeys } from '../db/StateDb';
-import { discoverAgyHubEndpoint } from '../platform/agyDaemon';
-import { isWsl, toWindowsPath } from '../platform/wsl';
+import { discoverAgyHubEndpoint, discoverWindowsAgyEndpoint } from '../platform/agyDaemon';
+import { execWslInDistro, getWslDistrosOnWindows, isWsl, toWindowsPath, type WslContext } from '../platform/wsl';
+import { isWslEnabled } from '../platform/wslAvailability';
 import { Logger } from '../util/logger';
 
 interface LSServerEndpoint {
@@ -162,8 +163,12 @@ export function describeQuotaError(kind: QuotaErrorKind): QuotaReadError {
  */
 export class QuotaCollector {
   private cachedEndpoint?: LSServerEndpoint;
+  private cachedWslSetting = isWslEnabled();
 
-  constructor(private readonly logger?: Logger) {}
+  constructor(
+    private readonly logger?: Logger,
+    private readonly wslContext?: WslContext
+  ) {}
 
   public clearCache(): void {
     this.cachedEndpoint = undefined;
@@ -241,12 +246,14 @@ export class QuotaCollector {
 
   private async requestLiveQuota(endpoint: LSServerEndpoint): Promise<AccountQuotaSummary | undefined> {
     let tierName: string | undefined;
+    let receivedResponse = false;
     try {
       const statusRes = await this.sendConnectRpc<GetUserStatusResponse>(
         endpoint.port,
         endpoint.token,
         'GetUserStatus'
       );
+      receivedResponse = true;
       tierName = tierFromUserStatus(statusRes?.userStatus);
     } catch (err) {
       this.logger?.debug('GetUserStatus tier query error:', err);
@@ -258,6 +265,7 @@ export class QuotaCollector {
         endpoint.token,
         'RetrieveUserQuotaSummary'
       );
+      receivedResponse = true;
       if (quotaRes?.response?.groups && quotaRes.response.groups.length > 0) {
         return this.parseQuotaSummaryResponse(quotaRes.response, tierName, 'live');
       }
@@ -271,6 +279,7 @@ export class QuotaCollector {
         endpoint.token,
         'GetUserStatus'
       );
+      receivedResponse = true;
       if (statusRes?.userStatus) {
         return this.parseUserStatusResponse(statusRes.userStatus, 'live');
       }
@@ -278,6 +287,9 @@ export class QuotaCollector {
       this.logger?.debug('Fallback GetUserStatus also failed:', err);
     }
 
+    if (process.platform === 'win32' && !receivedResponse) {
+      throw new Error('The discovered Antigravity endpoint stopped responding');
+    }
     return undefined;
   }
 
@@ -295,7 +307,7 @@ export class QuotaCollector {
           'Content-Type: application/json',
           'Accept: application/json',
           'Connect-Protocol-Version: 1',
-          `x-codeium-csrf-token: ${token}`,
+          ...(token ? [`x-codeium-csrf-token: ${token}`] : []),
           `Content-Length: ${Buffer.byteLength(body)}`,
           'Connection: close',
           '',
@@ -438,8 +450,19 @@ export class QuotaCollector {
    */
   private async getOrDiscoverEndpoint(options?: QuotaQueryOptions): Promise<LSServerEndpoint | undefined> {
     const scoped = Boolean(options?.expectedEmail || options?.captureDir);
+    const wslEnabled = isWslEnabled();
+    if (this.cachedWslSetting !== wslEnabled) {
+      this.clearCache();
+      this.cachedWslSetting = wslEnabled;
+    }
     if (!scoped && this.cachedEndpoint) {
       return this.cachedEndpoint;
+    }
+
+    if (process.platform === 'win32') {
+      const endpoint = await this.discoverWindowsEndpoint(options);
+      if (!scoped && wslEnabled === isWslEnabled()) this.cachedEndpoint = endpoint;
+      return endpoint;
     }
 
     const lsEndpoint = await this.discoverEndpoint(options);
@@ -466,106 +489,59 @@ export class QuotaCollector {
     return undefined;
   }
 
-  private async discoverEndpoint(options?: QuotaQueryOptions): Promise<LSServerEndpoint | undefined> {
-    try {
-      if (process.platform === 'win32') {
-        const psScript = `
-          $procs = Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*language_server*' -or $_.Name -like '*agy*' -or ($_.CommandLine -and $_.CommandLine -like '*--csrf_token*') } | Select-Object ProcessId, CommandLine
-          @($procs) | ConvertTo-Json -Compress
-        `;
-        const psOut = child_process.execFileSync(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-Command', psScript],
-          { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, timeout: 3500 }
+  private async discoverWindowsEndpoint(options?: QuotaQueryOptions): Promise<LSServerEndpoint | undefined> {
+    if (!options?.captureDir && this.wslContext?.isWslRemote && isWslEnabled()) {
+      return this.discoverWslQuotaEndpoint(options, this.wslContext.wslDistro);
+    }
+
+    const native = await discoverWindowsAgyEndpoint(
+      ({ port, token }, commandLine) => this.probeEndpoint(port, token, commandLine, options),
+      options?.captureDir ? (commandLine) => this.matchesCaptureDir(commandLine, options.captureDir) : undefined
+    );
+    if (native || options?.captureDir) return native;
+    return this.discoverWslQuotaEndpoint(options);
+  }
+
+  private async discoverWslQuotaEndpoint(
+    options?: QuotaQueryOptions,
+    targetDistro?: string
+  ): Promise<LSServerEndpoint | undefined> {
+    for (const distro of getWslDistrosOnWindows({ runningOnly: true, targetDistro })) {
+      try {
+        const output = execWslInDistro(
+          distro, 'ps aux; echo "===SS==="; ss -tlpn 2>/dev/null || true', { timeout: 3500 }
         );
+        const [ps = '', sockets = ''] = output.split('===SS===');
+        for (const line of ps.split('\n').reverse()) {
+          const processMatch = line.trim().match(/^\S+\s+(\d+)(?:\s+\S+){8}\s+(.+)$/);
+          const pid = processMatch?.[1];
+          const command = processMatch?.[2];
+          if (!pid || !command) continue;
+          const agy = /^(?:\S*\/)?agy(?:\.exe)?(?=\s|$)/.test(command);
+          const hub = agy && /\s(?:--hub(?=\s|$)|--hub-port[=\s])/.test(command);
+          const token = command.match(/\s--csrf_token[=\s]+([a-f0-9-]+)(?=\s|$)/i)?.[1];
+          if (!token && (!hub || /\s--csrf_token(?=[=\s]|$)/i.test(command))) continue;
+          if (!agy && !/^(?:\S*\/)?language_server[\w.-]*(?=\s|$)/.test(command)) continue;
 
-        const parsed = JSON.parse(psOut.trim() || '[]');
-        const items: Array<{ ProcessId?: number | string; CommandLine?: string }> = Array.isArray(parsed)
-          ? parsed
-          : [parsed];
-        const orderedItems = [...items].reverse();
-        if (options?.captureDir) {
-          orderedItems.sort((a, b) => {
-            const aMatch = this.matchesCaptureDir(a?.CommandLine, options.captureDir) ? 0 : 1;
-            const bMatch = this.matchesCaptureDir(b?.CommandLine, options.captureDir) ? 0 : 1;
-            return aMatch - bMatch;
-          });
-        }
-
-        for (const item of orderedItems) {
-          const cmd = item?.CommandLine;
-          const pid = item?.ProcessId ? String(item.ProcessId) : undefined;
-          if (!cmd || !pid) continue;
-
-          const tokenMatch = cmd.match(/--csrf_token[=\s]+([a-f0-9-]+)/i);
-          if (!tokenMatch?.[1]) continue;
-
-          const token = tokenMatch[1];
-          const ports = this.getListeningPortsForPid(pid);
-          const portMatch = cmd.match(/--(?:extension_server_port|server_port|hub-port|hub_port|port)[=\s]+(\d+)/i);
-          if (portMatch?.[1]) {
-            const p = parseInt(portMatch[1], 10);
-            if (!isNaN(p) && !ports.includes(p)) {
-              ports.unshift(p);
-            }
-          }
-
-          const found = await this.findWorkingEndpointOnPorts(ports, token, cmd, options);
+          const ports = new Set<number>();
+          const port = command.match(/\s--(?:extension_server_port|server_port|hub-port|hub_port|port)[=\s]+(\d+)(?=\s|$)/i)?.[1];
+          if (port) ports.add(Number(port));
+          const listeners = new RegExp(
+            `(?:127\\.0\\.0\\.1|\\[::1\\]|\\*|0\\.0\\.0\\.0):(\\d+).*?pid=${pid}\\b`, 'g'
+          );
+          for (const match of sockets.matchAll(listeners)) ports.add(Number(match[1]));
+          const found = await this.findWorkingEndpointOnPorts(
+            [...ports].filter((p) => p > 0 && p <= 65535), token ?? '', command, options
+          );
           if (found) return found;
         }
+      } catch {}
+    }
+    return undefined;
+  }
 
-        // Fallback on Windows: if the user's workspace is in WSL2, the language_server / agy
-        // process runs inside the WSL2 Linux container (which shares 127.0.0.1 loopback with Windows!).
-        if (!options?.captureDir) {
-          try {
-            const wslOut = child_process.execFileSync(
-              'wsl.exe',
-              ['-e', 'sh', '-c', 'ps aux; echo "===SS==="; ss -tlpn 2>/dev/null || true'],
-              { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 3500 }
-            );
-            const [psPart = '', ssPart = ''] = wslOut.split('===SS===');
-            const wslLines = psPart
-              .split('\n')
-              .filter(
-                (l) =>
-                  (l.includes('language_server') || l.includes('agy') || l.includes('--hub')) &&
-                  l.includes('--csrf_token')
-              );
-
-            for (const line of [...wslLines].reverse()) {
-              const tokenMatch = line.match(/--csrf_token[=\s]+([a-f0-9-]+)/i);
-              const pidMatch = line.trim().match(/^\S+\s+(\d+)/);
-              if (!tokenMatch?.[1] || !pidMatch?.[1]) continue;
-              const token = tokenMatch[1];
-              const pid = pidMatch[1];
-
-              const wslPorts: number[] = [];
-              const portMatch = line.match(
-                /--(?:extension_server_port|server_port|hub-port|hub_port|port)[=\s]+(\d+)/i
-              );
-              if (portMatch?.[1]) {
-                wslPorts.push(parseInt(portMatch[1], 10));
-              }
-              const ssRegex = new RegExp(
-                `(?:127\\.0\\.0\\.1|\\[::1\\]|\\*|0\\.0\\.0\\.0):(\\d+).*?pid=${pid}\\b`,
-                'g'
-              );
-              for (const m of ssPart.matchAll(ssRegex)) {
-                if (m[1]) {
-                  const p = parseInt(m[1], 10);
-                  if (!wslPorts.includes(p)) wslPorts.push(p);
-                }
-              }
-
-              const found = await this.findWorkingEndpointOnPorts(wslPorts, token, line, options);
-              if (found) return found;
-            }
-          } catch {}
-        }
-
-        return undefined;
-      }
-
+  private async discoverEndpoint(options?: QuotaQueryOptions): Promise<LSServerEndpoint | undefined> {
+    try {
       const psCmd = 'ps aux';
       const psOut = child_process.execSync(psCmd, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
 
@@ -624,28 +600,6 @@ export class QuotaCollector {
         for (const match of lsofOut.matchAll(/127\.0\.0\.1:(\d+)/g)) {
           const p = match[1];
           if (p) ports.push(parseInt(p, 10));
-        }
-      } else if (process.platform === 'win32') {
-        const netstatOut = child_process.execSync('netstat -ano -p tcp', {
-          encoding: 'utf8',
-          stdio: ['pipe', 'pipe', 'ignore'],
-          windowsHide: true,
-          timeout: 3000,
-        });
-        const lines = netstatOut.split('\n');
-        for (const line of lines) {
-          if (!line.includes('LISTENING')) continue;
-          const parts = line.trim().split(/\s+/);
-          if (parts.length >= 5 && parts[parts.length - 1] === String(pid)) {
-            const localAddr = parts[1];
-            const portMatch = localAddr?.match(/:(\d+)$/);
-            if (portMatch && portMatch[1]) {
-              const portNum = parseInt(portMatch[1], 10);
-              if (!isNaN(portNum) && !ports.includes(portNum)) {
-                ports.push(portNum);
-              }
-            }
-          }
         }
       }
     } catch {}

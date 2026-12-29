@@ -100,10 +100,15 @@ This extension contributes the following settings (`switchyard.*`):
 | `switchyard.captureWindowArgs` | `["--skip-welcome", ...]` | Extra flags for the sign-in window. Allowed: `--skip-welcome`, `--skip-release-notes`, `--skip-add-to-recently-opened`, `--disable-telemetry`, `--disable-workspace-trust`. Machine scope. |
 | `switchyard.captureWindowDisabledExtensions` | `[]` | Extension IDs to disable inside the sign-in window only (Switchyard itself cannot be disabled there). Machine scope. |
 | `switchyard.confirmBeforeSwitch` | `true` | Ask for confirmation before restarting the IDE during a switch. |
+| `switchyard.enableWsl` | `true` | Allow WSL discovery and commands for quota, authentication, and account switching. Set to `false` in User Settings to disable them. New switch jobs use the current setting. |
 | `switchyard.statusBarMode` | `quota` | What the status bar quota item shows: `quota`, `compactGraph`, `burnRate` or `minimal` (see [Status Bar](#status-bar)). |
 | `switchyard.maskEmails` | `false` | Hide email addresses in the panel, status bar and account picker; accounts are shown by their label (or "Unlabelled account"). |
 | `switchyard.backupRetention` | `5` | How many Switchyard database backups to keep (1 to 20). Set this in User Settings or the panel. Cleanup runs after successful token swaps and sign-outs and during normal IDE startup. It preserves the latest rollback copy and skips unrelated folders. |
 | `switchyard.executablePath` | `""` | Custom path to the Antigravity executable binary (detected automatically if blank). |
+
+On Windows, Switchyard checks the current user's distro registrations, the WSL service and required Windows features, and the distro's backing files before running `wsl.exe`. Automatic quota discovery uses running distributions and prefers a responding native daemon in a local window. An account switch that targets WSL can still open the distro to sync credentials and clear its daemon cache.
+
+These checks can detect a missing runtime or distro disk. A damaged disk, virtualization failure, or runtime change after a check can still make the next WSL command fail. Switchyard retries availability checks after a short cache interval. Set `switchyard.enableWsl` to `false` for a machine where WSL should never be invoked by Switchyard.
 
 ## Commands
 
